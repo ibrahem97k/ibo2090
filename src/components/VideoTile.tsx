@@ -156,12 +156,51 @@ export function VideoTile({
           fallbackToProxyOrError('فۆرماتی ڤیدیۆکە پاڵپشتی ناکرێت');
         } else if (statusCode === 404 || statusCode === 410) {
           setIsLoading(false);
-          setStreamError(`ئەم کەنالە لە سەرچاوەوە نەماوە (${statusCode})`);
+          if (useProxy && statusCode === 404) {
+            void fetch('/api/health', { cache: 'no-store' })
+              .then(async (r) => {
+                const ct = r.headers.get('content-type') || '';
+                if (!r.ok || !ct.includes('application/json')) {
+                  throw new Error('no-proxy');
+                }
+                const json = (await r.json()) as { ok?: boolean };
+                if (!json?.ok) throw new Error('no-proxy');
+                if (!cancelled) {
+                  setStreamError('ئەم کەنالە لە سەرچاوەوە نەماوە (404)');
+                }
+              })
+              .catch(() => {
+                if (!cancelled) {
+                  setStreamError(
+                    'سێرڤەری پەخش لەم هۆستەدا چالاک نییە — دەبێت لەسەر AI Studio Publish یان Vercel بڵاوبکرێتەوە'
+                  );
+                }
+              });
+          } else {
+            setStreamError(`ئەم کەنالە لە سەرچاوەوە نەماوە (${statusCode})`);
+          }
         } else if (statusCode === 403 || statusCode === 401) {
           fallbackToProxyOrError(`سێرڤەری پەخش ڕێگەی نەدا (${statusCode})`);
         } else if (statusCode === 406) {
           setIsLoading(false);
           setStreamError('سێرڤەری IPTV پەیوەندییەکەی سنووردار کردووە (406)');
+        } else if (useProxy && data.details === Hls.ErrorDetails.MANIFEST_PARSING_ERROR) {
+          setIsLoading(false);
+          void fetch('/api/health', { cache: 'no-store' })
+            .then(async (r) => {
+              const ct = r.headers.get('content-type') || '';
+              if (!r.ok || !ct.includes('application/json')) throw new Error('no-proxy');
+              if (!cancelled) {
+                setStreamError('فۆرماتی لیستی پەخشەکە دروست نییە');
+              }
+            })
+            .catch(() => {
+              if (!cancelled) {
+                setStreamError(
+                  'سێرڤەری پەخش لەم هۆستەدا چالاک نییە — دەبێت لەسەر AI Studio Publish یان Vercel بڵاوبکرێتەوە'
+                );
+              }
+            });
         } else {
           fallbackToProxyOrError('پەیوەندی بە سێرڤەری پەخش پچڕا');
         }

@@ -84,10 +84,40 @@ export function AdminView({
 
   const [clearBusy, setClearBusy] = useState(false);
   const [confirmClearAll, setConfirmClearAll] = useState(false);
+  const [authBusy, setAuthBusy] = useState(false);
+  const [authError, setAuthError] = useState<string | null>(null);
 
   const isAdminUser = Boolean(
     user?.email && user.email.toLowerCase() === ADMIN_EMAIL.toLowerCase()
   );
+
+  const handleSignInClick = async () => {
+    setAuthError(null);
+    setAuthBusy(true);
+    try {
+      await onSignIn();
+    } catch (err) {
+      const code = (err as { code?: string })?.code || '';
+      const host = typeof window !== 'undefined' ? window.location.hostname : '';
+      if (code === 'auth/unauthorized-domain') {
+        setAuthError(
+          `ئەم دۆمەینە (${host}) لە Firebase ڕێگەی پێنەدراوە. بچۆ ناو Firebase Console → Authentication → Settings → Authorized domains و "${host}" زیاد بکە.`
+        );
+      } else if (code === 'auth/popup-blocked') {
+        setAuthError(
+          'وێبگەڕەکەت پەنجەرەی چوونەژوورەوەی بلۆک کردووە (Popup blocked). تکایە ڕێگە بە popup بدە و دووبارە هەوڵ بدە.'
+        );
+      } else if (code === 'auth/popup-closed-by-user') {
+        setAuthError('پەنجەرەی چوونەژوورەوە داخرا پێش تەواوبوون.');
+      } else {
+        setAuthError(
+          `نەتوانرا بچیتە ژوورەوە (${code || 'unknown'}). دڵنیابە هەژماری Google و ئینتەرنێتەکەت چالاکن.`
+        );
+      }
+    } finally {
+      setAuthBusy(false);
+    }
+  };
 
   useEffect(() => {
     if (!authReady || !isAdminUser) return;
@@ -122,12 +152,18 @@ export function AdminView({
             سەرهێڵ، بە هەژماری Google ی بەڕێوەبەر بچۆ ژوورەوە.
           </p>
         </div>
+        {authError && (
+          <div className="rounded-xl bg-red-500/10 border border-red-500/30 p-3.5 text-xs text-red-300 leading-relaxed text-right">
+            {authError}
+          </div>
+        )}
         <button
           type="button"
-          onClick={() => void onSignIn()}
-          className="w-full min-h-[48px] rounded-xl bg-[#E5A93B] hover:bg-[#F0B84D] text-[#090B0E] font-bold text-sm transition-colors"
+          disabled={authBusy}
+          onClick={() => void handleSignInClick()}
+          className="w-full min-h-[48px] rounded-xl bg-[#E5A93B] hover:bg-[#F0B84D] disabled:opacity-60 text-[#090B0E] font-bold text-sm transition-colors"
         >
-          چوونەژوورەوە بە Google
+          {authBusy ? 'چاوەڕوانبە...' : 'چوونەژوورەوە بە Google'}
         </button>
       </div>
     );
