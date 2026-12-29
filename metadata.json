@@ -1,0 +1,6 @@
+{
+  "name": "IBO IPTV 4K",
+  "description": "پلاتفۆرمی پەخشی ڕاستەوخۆی کەنالەکانی تەلەفزیۆن، فیلم و درامای 4K بە پاڵپشتی Xtream و Forever و M3U بۆ مۆبایل و Smart TV و کۆمپیوتەر",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

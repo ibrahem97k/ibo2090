@@ -1,0 +1,72 @@
+@import "tailwindcss";
+
+@custom-variant dark (&:where(.dark, .dark *));
+
+@layer base {
+  :root {
+    --font-sans: "Vazirmatn", system-ui, -apple-system, sans-serif;
+    --font-mono: "IBM Plex Mono", ui-monospace, SFMono-Regular, monospace;
+    --bg-canvas: #090B0E;
+    --bg-surface: #111419;
+    --bg-elevated: #171B22;
+    --border-hairline: rgba(255, 255, 255, 0.08);
+    --accent-gold: #E5A93B;
+    --accent-gold-hover: #F0B84D;
+  }
+
+  html {
+    font-family: var(--font-sans);
+    background-color: var(--bg-canvas);
+    color: #F4F5F7;
+    color-scheme: dark;
+  }
+
+  body {
+    margin: 0;
+    min-height: 100vh;
+    background-color: var(--bg-canvas);
+    overflow-x: hidden;
+  }
+
+  /* Crisp Smart TV remote focus ring */
+  button:focus-visible,
+  a:focus-visible,
+  input:focus-visible,
+  select:focus-visible,
+  textarea:focus-visible,
+  [tabindex]:focus-visible {
+    outline: 2px solid #E5A93B;
+    outline-offset: 2px;
+  }
+
+  .tabular-nums {
+    font-variant-numeric: tabular-nums;
+  }
+}
+
+/* Custom subtle dark scrollbar */
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+::-webkit-scrollbar-thumb {
+  background: rgba(255, 255, 255, 0.14);
+  border-radius: 9999px;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: rgba(229, 169, 59, 0.55);
+}
+
+.tv-osd-scroll::-webkit-scrollbar {
+  width: 5px;
+}
+
+.tv-osd-scroll::-webkit-scrollbar-thumb {
+  background: rgba(229, 169, 59, 0.4);
+}

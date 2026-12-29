@@ -1,0 +1,295 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global safety net: default deny
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isAdmin() {
+      return isSignedIn() && (
+        (request.auth.token.email == 'ibrahemnozad213@gmail.com' && request.auth.token.email_verified == true) ||
+        exists(/databases/$(database)/documents/admins/$(request.auth.uid))
+      );
+    }
+
+    function isValidChannel(data) {
+      return data.keys().hasAll([
+          'title', 'channelNumber', 'streamUrl', 'category', 'quality',
+          'sourceType', 'isActive', 'orderIndex', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'title', 'channelNumber', 'streamUrl', 'logoUrl', 'category', 'quality',
+          'sourceType', 'country', 'isActive', 'orderIndex', 'createdAt', 'updatedAt'
+        ]) &&
+        data.title is string && data.title.size() >= 1 && data.title.size() <= 120 &&
+        data.channelNumber is int && data.channelNumber >= 1 && data.channelNumber <= 9999 &&
+        data.streamUrl is string && data.streamUrl.size() >= 4 && data.streamUrl.size() <= 1000 &&
+        (!('logoUrl' in data) || (data.logoUrl is string && data.logoUrl.size() <= 1000)) &&
+        data.category is string && data.category.size() >= 1 && data.category.size() <= 60 &&
+        data.quality in ['4K', 'FHD', 'HD', 'SD'] &&
+        data.sourceType in ['manual', 'm3u', 'xtream', 'forever'] &&
+        (!('country' in data) || (data.country is string && data.country.size() <= 40)) &&
+        data.isActive is bool &&
+        data.orderIndex is int && data.orderIndex >= 0 && data.orderIndex <= 9999 &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidMedia(data) {
+      return data.keys().hasAll([
+          'title', 'type', 'category', 'quality', 'year',
+          'isFeatured', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'title', 'type', 'posterUrl', 'backdropUrl', 'streamUrl', 'category',
+          'quality', 'year', 'rating', 'duration', 'description', 'episodesCount',
+          'episodes', 'isFeatured', 'createdAt', 'updatedAt'
+        ]) &&
+        data.title is string && data.title.size() >= 1 && data.title.size() <= 160 &&
+        data.type in ['movie', 'series', 'video'] &&
+        (!('posterUrl' in data) || (data.posterUrl is string && data.posterUrl.size() <= 1000)) &&
+        (!('backdropUrl' in data) || (data.backdropUrl is string && data.backdropUrl.size() <= 1000)) &&
+        (!('streamUrl' in data) || (data.streamUrl is string && data.streamUrl.size() <= 1000)) &&
+        data.category is string && data.category.size() >= 1 && data.category.size() <= 60 &&
+        data.quality in ['4K', 'FHD', 'HD', 'SD'] &&
+        data.year is int && data.year >= 1950 && data.year <= 2035 &&
+        (!('rating' in data) || (data.rating is string && data.rating.size() <= 10)) &&
+        (!('duration' in data) || (data.duration is string && data.duration.size() <= 30)) &&
+        (!('description' in data) || (data.description is string && data.description.size() <= 1200)) &&
+        (!('episodesCount' in data) || (data.episodesCount is int && data.episodesCount >= 0 && data.episodesCount <= 200)) &&
+        (!('episodes' in data) || (data.episodes is list && data.episodes.size() <= 50 && (data.episodes.size() == 0 || data.episodes[0] is map))) &&
+        data.isFeatured is bool &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidActivationCode(data) {
+      return data.keys().hasAll(['code', 'plan', 'durationDays', 'status', 'createdAt']) &&
+        data.keys().hasOnly([
+          'code', 'plan', 'durationDays', 'status', 'targetDeviceId',
+          'activatedDeviceId', 'customerNote', 'createdAt', 'activatedAt', 'expiresAt'
+        ]) &&
+        data.code is string && data.code.size() >= 4 && data.code.size() <= 64 && data.code.matches('^[A-Z0-9\\-]+$') &&
+        data.plan in ['test', '1m', '3m', '6m', '1y'] &&
+        data.durationDays is int && data.durationDays >= 1 && data.durationDays <= 366 &&
+        data.status in ['unused', 'active', 'revoked'] &&
+        (!('targetDeviceId' in data) || (data.targetDeviceId is string && data.targetDeviceId.size() <= 64)) &&
+        (!('activatedDeviceId' in data) || (data.activatedDeviceId is string && data.activatedDeviceId.size() <= 64)) &&
+        (!('customerNote' in data) || (data.customerNote is string && data.customerNote.size() <= 160)) &&
+        data.createdAt is timestamp &&
+        (!('activatedAt' in data) || data.activatedAt is timestamp) &&
+        (!('expiresAt' in data) || (data.expiresAt is string && data.expiresAt.size() <= 64));
+    }
+
+    function isValidDevice(data) {
+      return data.keys().hasAll(['deviceId', 'plan', 'status', 'updatedAt']) &&
+        data.keys().hasOnly([
+          'deviceId', 'label', 'deviceType', 'plan', 'status',
+          'codeUsed', 'activatedAt', 'expiresAt', 'updatedAt'
+        ]) &&
+        data.deviceId is string && data.deviceId.size() >= 4 && data.deviceId.size() <= 64 && data.deviceId.matches('^[A-Z0-9\\-]+$') &&
+        (!('label' in data) || (data.label is string && data.label.size() <= 120)) &&
+        (!('deviceType' in data) || data.deviceType in ['tv', 'mobile', 'desktop']) &&
+        data.plan in ['test', '1m', '3m', '6m', '1y'] &&
+        data.status in ['active', 'expired', 'revoked'] &&
+        (!('codeUsed' in data) || (data.codeUsed is string && data.codeUsed.size() <= 64)) &&
+        (!('activatedAt' in data) || data.activatedAt is timestamp) &&
+        (!('expiresAt' in data) || (data.expiresAt is string && data.expiresAt.size() <= 64)) &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidDevicePref(data) {
+      return data.keys().hasAll(['deviceId', 'channelOrder', 'favorites', 'updatedAt']) &&
+        data.keys().hasOnly(['deviceId', 'channelOrder', 'favorites', 'updatedAt']) &&
+        data.deviceId is string && data.deviceId.size() >= 4 && data.deviceId.size() <= 64 && data.deviceId.matches('^[A-Z0-9\\-]+$') &&
+        data.channelOrder is list && data.channelOrder.size() <= 500 &&
+        (data.channelOrder.size() == 0 || data.channelOrder[0] is string) &&
+        data.favorites is list && data.favorites.size() <= 500 &&
+        (data.favorites.size() == 0 || data.favorites[0] is string) &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidSource(data) {
+      return data.keys().hasAll(['name', 'type', 'importedCount', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly([
+          'name', 'type', 'serverUrl', 'username', 'password',
+          'foreverCode', 'importedCount', 'createdAt', 'updatedAt'
+        ]) &&
+        data.name is string && data.name.size() >= 1 && data.name.size() <= 100 &&
+        data.type in ['forever', 'xtream', 'm3u_url', 'm3u_file'] &&
+        (!('serverUrl' in data) || (data.serverUrl is string && data.serverUrl.size() <= 1000)) &&
+        (!('username' in data) || (data.username is string && data.username.size() <= 160)) &&
+        (!('password' in data) || (data.password is string && data.password.size() <= 200)) &&
+        (!('foreverCode' in data) || (data.foreverCode is string && data.foreverCode.size() <= 160)) &&
+        data.importedCount is int && data.importedCount >= 0 && data.importedCount <= 5000 &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidPresence(data) {
+      return data.keys().hasAll(['sessionId', 'deviceType', 'currentView', 'lastSeenAt']) &&
+        data.keys().hasOnly(['sessionId', 'deviceType', 'currentView', 'deviceId', 'lastSeenAt']) &&
+        data.sessionId is string && data.sessionId.size() >= 4 && data.sessionId.size() <= 64 && data.sessionId.matches('^[a-zA-Z0-9_\\-]+$') &&
+        data.deviceType in ['tv', 'mobile', 'desktop'] &&
+        data.currentView is string && data.currentView.size() <= 60 &&
+        (!('deviceId' in data) || (data.deviceId is string && data.deviceId.size() <= 64)) &&
+        data.lastSeenAt is timestamp;
+    }
+
+    function isValidCodeRedemption() {
+      return existing().status == 'unused' &&
+        incoming().status == 'active' &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['status', 'activatedDeviceId', 'activatedAt', 'expiresAt']) &&
+        incoming().activatedDeviceId is string &&
+        incoming().activatedDeviceId.size() >= 4 &&
+        incoming().activatedDeviceId.size() <= 64 &&
+        (existing().targetDeviceId == '' || existing().targetDeviceId == incoming().activatedDeviceId) &&
+        incoming().activatedAt == request.time &&
+        incoming().plan == existing().plan &&
+        incoming().durationDays == existing().durationDays &&
+        incoming().code == existing().code &&
+        incoming().createdAt == existing().createdAt;
+    }
+
+    function matchesRedeemedCode(deviceId) {
+      return incoming().codeUsed is string &&
+        incoming().codeUsed.size() >= 4 &&
+        incoming().codeUsed.size() <= 64 &&
+        incoming().status == 'active' &&
+        incoming().deviceId == deviceId &&
+        incoming().updatedAt == request.time &&
+        getAfter(/databases/$(database)/documents/activationCodes/$(incoming().codeUsed)).data.status == 'active' &&
+        getAfter(/databases/$(database)/documents/activationCodes/$(incoming().codeUsed)).data.activatedDeviceId == deviceId &&
+        getAfter(/databases/$(database)/documents/activationCodes/$(incoming().codeUsed)).data.activatedAt == request.time &&
+        getAfter(/databases/$(database)/documents/activationCodes/$(incoming().codeUsed)).data.plan == incoming().plan;
+    }
+
+    // Live TV Channels: public read for streaming, admin-only write
+    match /channels/{channelId} {
+      allow get: if isValidId(channelId);
+      allow list: if resource.data.isActive == true || isAdmin();
+      allow create: if isAdmin() && isValidId(channelId) && isValidChannel(incoming()) &&
+        incoming().createdAt == request.time && incoming().updatedAt == request.time;
+      allow update: if isAdmin() && isValidId(channelId) && isValidChannel(incoming()) &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        incoming().diff(existing()).affectedKeys().hasOnly([
+          'title', 'channelNumber', 'streamUrl', 'logoUrl', 'category',
+          'quality', 'sourceType', 'country', 'isActive', 'orderIndex', 'updatedAt'
+        ]);
+      allow delete: if isAdmin() && isValidId(channelId);
+    }
+
+    // Movies, Videos & Drama Series: public read, admin-only write
+    match /media/{mediaId} {
+      allow get: if isValidId(mediaId);
+      allow list: if resource.data.year >= 1950 || isAdmin();
+      allow create: if isAdmin() && isValidId(mediaId) && isValidMedia(incoming()) &&
+        incoming().createdAt == request.time && incoming().updatedAt == request.time;
+      allow update: if isAdmin() && isValidId(mediaId) && isValidMedia(incoming()) &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        incoming().diff(existing()).affectedKeys().hasOnly([
+          'title', 'type', 'posterUrl', 'backdropUrl', 'streamUrl', 'category',
+          'quality', 'year', 'rating', 'duration', 'description', 'episodesCount',
+          'episodes', 'isFeatured', 'updatedAt'
+        ]);
+      allow delete: if isAdmin() && isValidId(mediaId);
+    }
+
+    // Activation Codes: exact single-doc lookup for redemption, admin-only list/create/delete
+    match /activationCodes/{codeId} {
+      allow get: if isValidId(codeId);
+      allow list: if isAdmin();
+      allow create: if isAdmin() && isValidId(codeId) && isValidActivationCode(incoming()) &&
+        incoming().code == codeId &&
+        incoming().createdAt == request.time;
+      allow update: if isValidId(codeId) && isValidActivationCode(incoming()) && (
+        (isAdmin() && incoming().createdAt == existing().createdAt) ||
+        isValidCodeRedemption()
+      );
+      allow delete: if isAdmin() && isValidId(codeId);
+    }
+
+    // Activated Devices: exact single-doc lookup by deviceId, atomic redemption or admin write
+    match /devices/{deviceId} {
+      allow get: if isValidId(deviceId);
+      allow list: if isAdmin();
+      allow create: if isValidId(deviceId) && isValidDevice(incoming()) && (
+        (isAdmin() && incoming().updatedAt == request.time) ||
+        matchesRedeemedCode(deviceId)
+      );
+      allow update: if isValidId(deviceId) && isValidDevice(incoming()) && (
+        (isAdmin() && incoming().updatedAt == request.time) ||
+        matchesRedeemedCode(deviceId)
+      );
+      allow delete: if isAdmin() && isValidId(deviceId);
+    }
+
+    // Per-device preferences: custom channel ordering and favorites (non-privileged)
+    match /devicePrefs/{deviceId} {
+      allow get: if isValidId(deviceId);
+      allow list: if isAdmin();
+      allow create: if isValidId(deviceId) && isValidDevicePref(incoming()) &&
+        incoming().deviceId == deviceId &&
+        incoming().updatedAt == request.time;
+      allow update: if isValidId(deviceId) && isValidDevicePref(incoming()) &&
+        incoming().deviceId == deviceId &&
+        incoming().updatedAt == request.time &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['channelOrder', 'favorites', 'updatedAt']);
+      allow delete: if isAdmin() && isValidId(deviceId);
+    }
+
+    // Admin-only IPTV credentials (Xtream, Forever, M3U)
+    match /sources/{sourceId} {
+      allow get, list: if isAdmin();
+      allow create: if isAdmin() && isValidId(sourceId) && isValidSource(incoming()) &&
+        incoming().createdAt == request.time && incoming().updatedAt == request.time;
+      allow update: if isAdmin() && isValidId(sourceId) && isValidSource(incoming()) &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        incoming().diff(existing()).affectedKeys().hasOnly([
+          'name', 'type', 'serverUrl', 'username', 'password',
+          'foreverCode', 'importedCount', 'updatedAt'
+        ]);
+      allow delete: if isAdmin() && isValidId(sourceId);
+    }
+
+    // Live online viewer presence pings
+    match /presence/{sessionId} {
+      allow get, list: if isAdmin();
+      allow create: if isValidId(sessionId) && isValidPresence(incoming()) &&
+        incoming().sessionId == sessionId &&
+        incoming().lastSeenAt == request.time;
+      allow update: if isValidId(sessionId) && isValidPresence(incoming()) &&
+        incoming().sessionId == sessionId &&
+        incoming().lastSeenAt == request.time &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['deviceType', 'currentView', 'deviceId', 'lastSeenAt']);
+      allow delete: if isValidId(sessionId);
+    }
+
+    // Admin allowlist docs
+    match /admins/{uid} {
+      allow get: if isSignedIn() && request.auth.uid == uid;
+      allow list, create, update, delete: if false;
+    }
+  }
+}

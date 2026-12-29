@@ -1,0 +1,159 @@
+{
+  "entities": {
+    "Channel": {
+      "title": "Channel",
+      "description": "A live TV channel entry synced in real time across all activated devices.",
+      "type": "object",
+      "properties": {
+        "title": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "channelNumber": { "type": "integer" },
+        "streamUrl": { "type": "string", "minLength": 4, "maxLength": 1000 },
+        "logoUrl": { "type": "string", "maxLength": 1000 },
+        "category": { "type": "string", "minLength": 1, "maxLength": 60 },
+        "quality": { "type": "string", "enum": ["4K", "FHD", "HD", "SD"] },
+        "sourceType": { "type": "string", "enum": ["manual", "m3u", "xtream", "forever"] },
+        "country": { "type": "string", "maxLength": 40 },
+        "isActive": { "type": "boolean" },
+        "orderIndex": { "type": "integer" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["title", "channelNumber", "streamUrl", "category", "quality", "sourceType", "isActive", "orderIndex", "createdAt", "updatedAt"]
+    },
+    "MediaItem": {
+      "title": "MediaItem",
+      "description": "A 4K movie, video, or drama series entry with optional episode list.",
+      "type": "object",
+      "properties": {
+        "title": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "type": { "type": "string", "enum": ["movie", "series", "video"] },
+        "posterUrl": { "type": "string", "maxLength": 1000 },
+        "backdropUrl": { "type": "string", "maxLength": 1000 },
+        "streamUrl": { "type": "string", "maxLength": 1000 },
+        "category": { "type": "string", "minLength": 1, "maxLength": 60 },
+        "quality": { "type": "string", "enum": ["4K", "FHD", "HD", "SD"] },
+        "year": { "type": "integer" },
+        "rating": { "type": "string", "maxLength": 10 },
+        "duration": { "type": "string", "maxLength": 30 },
+        "description": { "type": "string", "maxLength": 1200 },
+        "episodesCount": { "type": "integer" },
+        "episodes": { "type": "array" },
+        "isFeatured": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["title", "type", "category", "quality", "year", "isFeatured", "createdAt", "updatedAt"]
+    },
+    "ActivationCode": {
+      "title": "ActivationCode",
+      "description": "Device activation code created by admin for test, 1m, 3m, 6m, or 1y plans.",
+      "type": "object",
+      "properties": {
+        "code": { "type": "string", "minLength": 4, "maxLength": 64, "pattern": "^[A-Z0-9\\-]+$" },
+        "plan": { "type": "string", "enum": ["test", "1m", "3m", "6m", "1y"] },
+        "durationDays": { "type": "integer" },
+        "status": { "type": "string", "enum": ["unused", "active", "revoked"] },
+        "targetDeviceId": { "type": "string", "maxLength": 64 },
+        "activatedDeviceId": { "type": "string", "maxLength": 64 },
+        "customerNote": { "type": "string", "maxLength": 160 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "activatedAt": { "type": "string", "format": "date-time" },
+        "expiresAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["code", "plan", "durationDays", "status", "createdAt"]
+    },
+    "Device": {
+      "title": "Device",
+      "description": "Activation state record for a specific TV/Mobile/PC device ID.",
+      "type": "object",
+      "properties": {
+        "deviceId": { "type": "string", "minLength": 4, "maxLength": 64, "pattern": "^[A-Z0-9\\-]+$" },
+        "label": { "type": "string", "maxLength": 120 },
+        "deviceType": { "type": "string", "enum": ["tv", "mobile", "desktop"] },
+        "plan": { "type": "string", "enum": ["test", "1m", "3m", "6m", "1y"] },
+        "status": { "type": "string", "enum": ["active", "expired", "revoked"] },
+        "codeUsed": { "type": "string", "maxLength": 64 },
+        "activatedAt": { "type": "string", "format": "date-time" },
+        "expiresAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["deviceId", "plan", "status", "updatedAt"]
+    },
+    "DevicePref": {
+      "title": "DevicePref",
+      "description": "Per-device user channel ordering and favorites saved without granting activation rights.",
+      "type": "object",
+      "properties": {
+        "deviceId": { "type": "string", "minLength": 4, "maxLength": 64, "pattern": "^[A-Z0-9\\-]+$" },
+        "channelOrder": { "type": "array" },
+        "favorites": { "type": "array" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["deviceId", "channelOrder", "favorites", "updatedAt"]
+    },
+    "ImportSource": {
+      "title": "ImportSource",
+      "description": "Admin-only saved source credentials for Xtream Codes, Forever server, or M3U links.",
+      "type": "object",
+      "properties": {
+        "name": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "type": { "type": "string", "enum": ["forever", "xtream", "m3u_url", "m3u_file"] },
+        "serverUrl": { "type": "string", "maxLength": 1000 },
+        "username": { "type": "string", "maxLength": 160 },
+        "password": { "type": "string", "maxLength": 200 },
+        "foreverCode": { "type": "string", "maxLength": 160 },
+        "importedCount": { "type": "integer" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["name", "type", "importedCount", "createdAt", "updatedAt"]
+    },
+    "PresenceSession": {
+      "title": "PresenceSession",
+      "description": "Active anonymous viewer presence ping for live online viewer count.",
+      "type": "object",
+      "properties": {
+        "sessionId": { "type": "string", "minLength": 4, "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "deviceType": { "type": "string", "enum": ["tv", "mobile", "desktop"] },
+        "currentView": { "type": "string", "maxLength": 60 },
+        "deviceId": { "type": "string", "maxLength": 64 },
+        "lastSeenAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["sessionId", "deviceType", "currentView", "lastSeenAt"]
+    }
+  },
+  "firestore": {
+    "/channels/{channelId}": {
+      "schema": { "$ref": "#/entities/Channel" },
+      "description": "Publicly readable live TV channels managed by admin."
+    },
+    "/media/{mediaId}": {
+      "schema": { "$ref": "#/entities/MediaItem" },
+      "description": "Publicly readable 4K movies, videos, and drama series managed by admin."
+    },
+    "/activationCodes/{codeId}": {
+      "schema": { "$ref": "#/entities/ActivationCode" },
+      "description": "Activation codes generated by admin; single-document lookup allowed for redemption."
+    },
+    "/devices/{deviceId}": {
+      "schema": { "$ref": "#/entities/Device" },
+      "description": "Device activation states; single-document lookup by exact device ID allowed."
+    },
+    "/devicePrefs/{deviceId}": {
+      "schema": { "$ref": "#/entities/DevicePref" },
+      "description": "Per-device custom channel reordering and favorite IDs."
+    },
+    "/sources/{sourceId}": {
+      "schema": { "$ref": "#/entities/ImportSource" },
+      "description": "Admin-only IPTV source credentials (Xtream, Forever, M3U)."
+    },
+    "/presence/{sessionId}": {
+      "schema": { "$ref": "#/entities/PresenceSession" },
+      "description": "Live online viewer heartbeat documents."
+    },
+    "/admins/{uid}": {
+      "schema": { "$ref": "#/entities/Device" },
+      "description": "Admin role allowlist marker documents."
+    }
+  }
+}
