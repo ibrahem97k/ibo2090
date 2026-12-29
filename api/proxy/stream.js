@@ -1,29 +1,55 @@
 import { Readable } from 'stream';
 import {
+  getCachedPlaylist,
   getQueryParam,
+  resilientStreamFetch,
   rewriteM3u8Manifest,
-  safeFetchWithRedirects,
   sendJson,
+  setCachedPlaylist,
 } from '../_proxyUtils.js';
 
 export default async function handler(req, res) {
+  res.setHeader('Access-Control-Allow-Origin', '*');
+  res.setHeader('Access-Control-Allow-Methods', 'GET, HEAD, OPTIONS');
+  res.setHeader('Access-Control-Allow-Headers', 'Range, Content-Type');
+  res.setHeader(
+    'Access-Control-Expose-Headers',
+    'Content-Length, Content-Range, Accept-Ranges, X-IBO-Proxy, X-IBO-Direct-Segments, X-IBO-Cache'
+  );
+  res.setHeader('Cache-Control', 'no-store');
+  res.setHeader('X-IBO-Proxy', '1');
+
   if (req.method === 'OPTIONS') {
-    res.setHeader('Access-Control-Allow-Origin', '*');
-    res.setHeader('Access-Control-Allow-Methods', 'GET, OPTIONS');
-    res.setHeader('Access-Control-Allow-Headers', 'Range, Content-Type');
     res.statusCode = 204;
     res.end();
     return;
   }
 
   const rawUrl = getQueryParam(req, 'url');
+  const fullProxy = getQueryParam(req, 'fullproxy') === '1';
   if (!rawUrl || rawUrl.length > 2000) {
     sendJson(res, 400, { error: 'لینکی پەخش دروست نییە' });
     return;
   }
 
+  const cacheKey = `${fullProxy ? 'F' : 'A'}:${rawUrl}`;
+  const isPlaylistHint = /\.m3u8(\?|$|#)/i.test(rawUrl) || rawUrl.includes('/live/');
+  if (req.method === 'GET' && isPlaylistHint) {
+    const cached = getCachedPlaylist(cacheKey);
+    if (cached) {
+      if (cached.directSegments) {
+        res.setHeader('X-IBO-Direct-Segments', '1');
+      }
+      res.setHeader('X-IBO-Cache', 'HIT');
+      res.statusCode = 200;
+      res.setHeader('Content-Type', 'application/vnd.apple.mpegurl; charset=utf-8');
+      res.end(cached.body);
+      return;
+    }
+  }
+
   const controller = new AbortController();
-  const abortTimer = setTimeout(() => controller.abort(), 20000);
+  const abortTimer = setTimeout(() => controller.abort(), 22000);
   let headerReceived = false;
   let pipingStarted = false;
 
@@ -36,7 +62,6 @@ export default async function handler(req, res) {
 
   try {
     const headers = {
-      'User-Agent': 'VLC/3.0.18 LibVLC/3.0.18',
       Accept: '*/*',
     };
     const range = req.headers?.range;
@@ -44,17 +69,9 @@ export default async function handler(req, res) {
       headers.Range = range.trim();
     }
 
-    const { response, finalUrl } = await safeFetchWithRedirects(rawUrl, {
-      signal: controller.signal,
-      headers,
-    });
+    const { response, finalUrl } = await resilientStreamFetch(rawUrl, headers, controller.signal);
     headerReceived = true;
     clearTimeout(abortTimer);
-
-    res.setHeader('Access-Control-Allow-Origin', '*');
-    res.setHeader('Access-Control-Expose-Headers', 'Content-Length, Content-Range, Accept-Ranges');
-    res.setHeader('Cache-Control', 'no-store');
-    res.setHeader('X-IBO-Proxy', '1');
 
     if (!response.ok && response.status !== 206) {
       sendJson(res, response.status, {
@@ -63,20 +80,50 @@ export default async function handler(req, res) {
       return;
     }
 
+    if (req.method === 'HEAD') {
+      res.statusCode = response.status;
+      const ct = response.headers.get('content-type');
+      if (ct) res.setHeader('Content-Type', ct);
+      const cl = response.headers.get('content-length');
+      if (cl) res.setHeader('Content-Length', cl);
+      res.end();
+      return;
+    }
+
     const upstreamContentType = (response.headers.get('content-type') || '').toLowerCase();
+    const upstreamAcao = (response.headers.get('access-control-allow-origin') || '').trim();
+    const allowDirectHttps =
+      !fullProxy && finalUrl.startsWith('https://') && upstreamAcao === '*';
+    const isTextLike = upstreamContentType.startsWith('text/');
     const looksLikeM3u8 =
       upstreamContentType.includes('mpegurl') || /\.m3u8(\?|$|#)/i.test(finalUrl);
 
-    if (looksLikeM3u8) {
+    if (looksLikeM3u8 || isTextLike) {
       const text = await response.text();
       if (text.length > 4 * 1024 * 1024) {
         sendJson(res, 502, { error: 'لیستی HLS زۆر گەورەیە' });
         return;
       }
-      const rewritten = rewriteM3u8Manifest(text, finalUrl);
-      res.statusCode = 200;
-      res.setHeader('Content-Type', 'application/vnd.apple.mpegurl; charset=utf-8');
-      res.end(rewritten);
+      if (looksLikeM3u8 || text.trimStart().startsWith('#EXTM3U')) {
+        if (allowDirectHttps) {
+          res.setHeader('X-IBO-Direct-Segments', '1');
+        }
+        const rewritten = rewriteM3u8Manifest(
+          text,
+          finalUrl,
+          undefined,
+          allowDirectHttps,
+          fullProxy
+        );
+        setCachedPlaylist(cacheKey, rewritten, allowDirectHttps);
+        res.statusCode = 200;
+        res.setHeader('Content-Type', 'application/vnd.apple.mpegurl; charset=utf-8');
+        res.end(rewritten);
+        return;
+      }
+      res.statusCode = response.status;
+      res.setHeader('Content-Type', upstreamContentType || 'text/plain; charset=utf-8');
+      res.end(text);
       return;
     }
 

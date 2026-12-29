@@ -54,3 +54,39 @@ https://other.cdn.example.com/live/seg_002.ts`;
     `/api/proxy/stream?url=${encodeURIComponent('https://other.cdn.example.com/live/seg_002.ts')}`
   );
 });
+
+test('rewriteM3u8Manifest keeps HTTPS media segments direct when allowDirectHttps is true', () => {
+  const manifest = `#EXTM3U
+#EXTINF:4.0,
+seg_001.ts
+#EXT-X-STREAM-INF:BANDWIDTH=1000000
+sub/playlist.m3u8
+#EXTINF:4.0,
+http://insecure.example.com/seg_002.ts`;
+
+  const rewritten = rewriteM3u8Manifest(
+    manifest,
+    'https://cdn.example.com/live/master.m3u8',
+    undefined,
+    true,
+    false
+  );
+  const lines = rewritten.split('\n');
+
+  assert.equal(lines[2], 'https://cdn.example.com/live/seg_001.ts');
+  assert.equal(
+    lines[4],
+    `/api/proxy/stream?url=${encodeURIComponent('https://cdn.example.com/live/sub/playlist.m3u8')}`
+  );
+  assert.equal(
+    lines[6],
+    `/api/proxy/stream?url=${encodeURIComponent('http://insecure.example.com/seg_002.ts')}`
+  );
+});
+
+test('buildProxiedStreamUrl appends fullproxy=1 when requested', () => {
+  assert.equal(
+    buildProxiedStreamUrl('http://iptv.example.com/1.m3u8', true),
+    `/api/proxy/stream?url=${encodeURIComponent('http://iptv.example.com/1.m3u8')}&fullproxy=1`
+  );
+});

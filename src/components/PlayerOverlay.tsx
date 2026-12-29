@@ -179,14 +179,16 @@ export function PlayerOverlay({
     mediaStreamUrl,
     typeof window !== 'undefined' ? window.location.protocol : undefined
   );
+  const [fullMediaProxyUrl, setFullMediaProxyUrl] = useState<string | null>(null);
+  const mediaUseFullProxy = Boolean(mediaStreamUrl) && fullMediaProxyUrl === mediaStreamUrl;
   const mediaUseProxy =
     !isLiveMode &&
     Boolean(mediaStreamUrl) &&
-    (mediaStartProxied || forcedMediaProxyUrl === mediaStreamUrl);
+    (mediaStartProxied || forcedMediaProxyUrl === mediaStreamUrl || mediaUseFullProxy);
   const effectiveMediaUrl =
     !isLiveMode && mediaStreamUrl
       ? mediaUseProxy
-        ? buildProxiedStreamUrl(mediaStreamUrl)
+        ? buildProxiedStreamUrl(mediaStreamUrl, mediaUseFullProxy)
         : mediaStreamUrl
       : '';
 
@@ -209,6 +211,10 @@ export function PlayerOverlay({
       if (cancelled) return;
       if (!mediaUseProxy && /^https?:\/\//i.test(mediaStreamUrl)) {
         setForcedMediaProxyUrl(mediaStreamUrl);
+        return;
+      }
+      if (mediaUseProxy && !mediaUseFullProxy && /^https?:\/\//i.test(mediaStreamUrl)) {
+        setFullMediaProxyUrl(mediaStreamUrl);
         return;
       }
       setMediaLoading(false);
@@ -236,9 +242,17 @@ export function PlayerOverlay({
         enableWorker: false,
         lowLatencyMode: false,
         maxBufferLength: 30,
+        maxMaxBufferLength: 60,
+        maxBufferHole: 0.5,
         backBufferLength: 30,
-        manifestLoadingTimeOut: 15000,
-        fragLoadingTimeOut: 20000,
+        manifestLoadingTimeOut: 20000,
+        manifestLoadingMaxRetry: 3,
+        manifestLoadingRetryDelay: 800,
+        levelLoadingTimeOut: 20000,
+        levelLoadingMaxRetry: 3,
+        fragLoadingTimeOut: 25000,
+        fragLoadingMaxRetry: 4,
+        fragLoadingRetryDelay: 800,
       });
       mediaHlsRef.current = hls;
       hls.loadSource(effectiveMediaUrl);
@@ -260,10 +274,47 @@ export function PlayerOverlay({
         mediaHlsRef.current = null;
         if (statusCode === 404 || statusCode === 410) {
           setMediaLoading(false);
-          setMediaError(`ئەم لینکە لە سەرچاوەوە نەماوە (${statusCode})`);
+          if (mediaUseProxy && statusCode === 404) {
+            void fetch('/api/health', { cache: 'no-store' })
+              .then(async (r) => {
+                const ct = r.headers.get('content-type') || '';
+                if (!r.ok || !ct.includes('application/json')) throw new Error('no-proxy');
+                const json = (await r.json()) as { ok?: boolean };
+                if (!json?.ok) throw new Error('no-proxy');
+                if (!cancelled) {
+                  setMediaError('ئەم لینکە لە سەرچاوەوە نەماوە (404)');
+                }
+              })
+              .catch(() => {
+                if (!cancelled) {
+                  setMediaError(
+                    'سێرڤەری پەخش لەم هۆستەدا چالاک نییە — دەبێت لەسەر AI Studio Publish یان Vercel بڵاوبکرێتەوە'
+                  );
+                }
+              });
+          } else {
+            setMediaError(`ئەم لینکە لە سەرچاوەوە نەماوە (${statusCode})`);
+          }
         } else if (statusCode === 406) {
           setMediaLoading(false);
           setMediaError('سێرڤەری پەخش پەیوەندییەکەی سنووردار کردووە (406)');
+        } else if (mediaUseProxy && data.details === Hls.ErrorDetails.MANIFEST_PARSING_ERROR) {
+          setMediaLoading(false);
+          void fetch('/api/health', { cache: 'no-store' })
+            .then(async (r) => {
+              const ct = r.headers.get('content-type') || '';
+              if (!r.ok || !ct.includes('application/json')) throw new Error('no-proxy');
+              if (!cancelled) {
+                setMediaError('فۆرماتی لیستی پەخشەکە دروست نییە');
+              }
+            })
+            .catch(() => {
+              if (!cancelled) {
+                setMediaError(
+                  'سێرڤەری پەخش لەم هۆستەدا چالاک نییە — دەبێت لەسەر AI Studio Publish یان Vercel بڵاوبکرێتەوە'
+                  );
+              }
+            });
         } else {
           fallbackOrError('پەیوەندی بە پەخشی HLS پچڕا. دوگمەی دووبارە هەوڵدان بکەرەوە.');
         }
@@ -286,7 +337,7 @@ export function PlayerOverlay({
         mediaHlsRef.current = null;
       }
     };
-  }, [isLiveMode, effectiveMediaUrl, mediaStreamUrl, mediaUseProxy, retryToken]);
+  }, [isLiveMode, effectiveMediaUrl, mediaStreamUrl, mediaUseProxy, mediaUseFullProxy, retryToken]);
 
   // Select a slot and focus audio on it
   const selectSlot = useCallback((idx: number) => {

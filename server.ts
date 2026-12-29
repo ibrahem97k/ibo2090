@@ -20,7 +20,7 @@ app.use(express.json({ limit: '2mb' }));
 
 app.get('/api/health', (_req, res) => {
   res.setHeader('Cache-Control', 'no-store');
-  res.json({ ok: true, app: 'IBO IPTV 4K' });
+  res.json({ ok: true, app: 'IBO IPTV 4K', version: '2.1', proxy: 'hardened' });
 });
 
 app.post('/api/proxy/m3u', async (req, res) => {
@@ -32,7 +32,7 @@ app.post('/api/proxy/xtream', async (req, res) => {
 });
 
 // Secure SSRF-protected live stream & HLS playlist proxy (fixes HTTP mixed-content and CORS)
-app.get('/api/proxy/stream', async (req, res) => {
+app.all('/api/proxy/stream', async (req, res) => {
   await handleStreamProxy(req, res);
 });
 

@@ -69,8 +69,68 @@ export async function validateExternalUrl(rawUrl) {
   return parsed;
 }
 
-export async function safeFetchWithRedirects(initialUrl, init, maxRedirects = 5) {
-  let currentUrl = initialUrl;
+export const IPTV_USER_AGENTS = [
+  'VLC/3.0.18 LibVLC/3.0.18',
+  'IPTVSmartersPro/3.1.5',
+  'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36',
+];
+
+const REDIRECT_CACHE_MAX = 200;
+const REDIRECT_CACHE_TTL_MS = 30000;
+const redirectCache = new Map();
+
+const PLAYLIST_CACHE_MAX = 100;
+const PLAYLIST_CACHE_TTL_MS = 2000;
+const playlistCache = new Map();
+
+function pruneCache(map, maxEntries) {
+  while (map.size > maxEntries) {
+    const firstKey = map.keys().next().value;
+    if (firstKey === undefined) break;
+    map.delete(firstKey);
+  }
+}
+
+export function getCachedPlaylist(key) {
+  const entry = playlistCache.get(key);
+  if (!entry) return null;
+  if (Date.now() > entry.expiresAt) {
+    playlistCache.delete(key);
+    return null;
+  }
+  return entry;
+}
+
+export function setCachedPlaylist(key, body, directSegments) {
+  playlistCache.set(key, {
+    body,
+    directSegments: Boolean(directSegments),
+    expiresAt: Date.now() + PLAYLIST_CACHE_TTL_MS,
+  });
+  pruneCache(playlistCache, PLAYLIST_CACHE_MAX);
+}
+
+function getCachedRedirect(url) {
+  const entry = redirectCache.get(url);
+  if (!entry) return null;
+  if (Date.now() > entry.expiresAt) {
+    redirectCache.delete(url);
+    return null;
+  }
+  return entry.target;
+}
+
+function setCachedRedirect(url, target) {
+  if (!url || !target || url === target) return;
+  redirectCache.set(url, { target, expiresAt: Date.now() + REDIRECT_CACHE_TTL_MS });
+  pruneCache(redirectCache, REDIRECT_CACHE_MAX);
+}
+
+export async function safeFetchWithRedirects(initialUrl, init, maxRedirects = 6) {
+  const cachedTarget = getCachedRedirect(initialUrl);
+  let currentUrl = cachedTarget || initialUrl;
+  let lastRedirectFrom = cachedTarget ? initialUrl : null;
+
   for (let i = 0; i <= maxRedirects; i++) {
     await validateExternalUrl(currentUrl);
     const response = await fetch(currentUrl, {
@@ -79,15 +139,62 @@ export async function safeFetchWithRedirects(initialUrl, init, maxRedirects = 5)
     });
     if (response.status >= 300 && response.status < 400) {
       const location = response.headers.get('location');
+      await response.body?.cancel?.().catch(() => {});
       if (!location) {
         throw new Error('لینک ئاراستەکراوە بەبێ ناونیشانی نوێ');
       }
-      currentUrl = new URL(location, currentUrl).toString();
+      const nextUrl = new URL(location, currentUrl).toString();
+      if (i === 0 && (response.status === 301 || response.status === 308)) {
+        lastRedirectFrom = initialUrl;
+      }
+      currentUrl = nextUrl;
       continue;
+    }
+    if (lastRedirectFrom && response.ok) {
+      setCachedRedirect(lastRedirectFrom, currentUrl);
+    } else if (cachedTarget && response.status >= 400) {
+      redirectCache.delete(initialUrl);
     }
     return { response, finalUrl: currentUrl };
   }
   throw new Error('ژمارەی گۆڕینی لینکەکان زۆر بوو');
+}
+
+export async function resilientStreamFetch(rawUrl, baseHeaders, signal) {
+  const retryableStatuses = new Set([403, 406, 429, 502, 503, 504]);
+  let lastResult = null;
+  let lastError = null;
+
+  for (let attempt = 0; attempt < IPTV_USER_AGENTS.length; attempt++) {
+    if (signal?.aborted) break;
+    const headers = {
+      ...baseHeaders,
+      'User-Agent': IPTV_USER_AGENTS[attempt],
+    };
+    try {
+      const result = await safeFetchWithRedirects(rawUrl, { signal, headers });
+      lastResult = result;
+      if (result.response.ok || result.response.status === 206) {
+        return result;
+      }
+      if (!retryableStatuses.has(result.response.status) || attempt === IPTV_USER_AGENTS.length - 1) {
+        return result;
+      }
+      await result.response.body?.cancel?.().catch(() => {});
+      await new Promise((r) => setTimeout(r, 150));
+    } catch (err) {
+      lastError = err;
+      if (signal?.aborted) throw err;
+      if (err instanceof Error && err.message.includes('ڕێگەپێدراو')) {
+        throw err;
+      }
+      if (attempt < IPTV_USER_AGENTS.length - 1) {
+        await new Promise((r) => setTimeout(r, 150));
+      }
+    }
+  }
+  if (lastResult) return lastResult;
+  throw lastError || new Error('نەتوانرا پەیوەندی بە سێرڤەری پەخش بکرێت');
 }
 
 export async function safeFetchText(url, maxBytes = 4 * 1024 * 1024) {
@@ -114,15 +221,26 @@ export async function safeFetchText(url, maxBytes = 4 * 1024 * 1024) {
   }
 }
 
-export function rewriteM3u8Manifest(content, baseUrl, proxyPrefix = STREAM_PROXY_PREFIX) {
-  const toProxied = (candidate) => {
+export function rewriteM3u8Manifest(
+  content,
+  baseUrl,
+  proxyPrefix = STREAM_PROXY_PREFIX,
+  allowDirectHttps = false,
+  fullProxy = false
+) {
+  const flag = fullProxy ? '&fullproxy=1' : '';
+  const toRewritten = (candidate) => {
     const trimmed = candidate.trim();
     if (!trimmed || trimmed.startsWith('data:')) return trimmed;
     if (trimmed.startsWith(proxyPrefix)) return trimmed;
     try {
       const abs = new URL(trimmed, baseUrl).toString();
       if (!/^https?:\/\//i.test(abs)) return trimmed;
-      return `${proxyPrefix}${encodeURIComponent(abs)}`;
+      const isPlaylist = /\.m3u8(\?|$|#)/i.test(abs);
+      if (allowDirectHttps && abs.startsWith('https://') && !isPlaylist) {
+        return abs;
+      }
+      return `${proxyPrefix}${encodeURIComponent(abs)}${flag}`;
     } catch {
       return trimmed;
     }
@@ -134,9 +252,9 @@ export function rewriteM3u8Manifest(content, baseUrl, proxyPrefix = STREAM_PROXY
       const trimmed = line.trim();
       if (!trimmed) return line;
       if (trimmed.startsWith('#')) {
-        return line.replace(/URI="([^"]+)"/gi, (_match, uriValue) => `URI="${toProxied(uriValue)}"`);
+        return line.replace(/URI="([^"]+)"/gi, (_match, uriValue) => `URI="${toRewritten(uriValue)}"`);
       }
-      return toProxied(trimmed);
+      return toRewritten(trimmed);
     })
     .join('\n');
 }

@@ -41,6 +41,7 @@ export function VideoTile({
   const [streamError, setStreamError] = useState<string | null>(null);
   const [needsUserPlay, setNeedsUserPlay] = useState(false);
   const [forcedProxyUrl, setForcedProxyUrl] = useState<string | null>(null);
+  const [fullProxyUrl, setFullProxyUrl] = useState<string | null>(null);
   const [retryToken, setRetryToken] = useState(0);
 
   const rawStreamUrl = channel?.streamUrl || '';
@@ -48,10 +49,12 @@ export function VideoTile({
     rawStreamUrl,
     typeof window !== 'undefined' ? window.location.protocol : undefined
   );
-  const useProxy = Boolean(rawStreamUrl) && (startProxied || forcedProxyUrl === rawStreamUrl);
+  const useFullProxy = Boolean(rawStreamUrl) && fullProxyUrl === rawStreamUrl;
+  const useProxy =
+    Boolean(rawStreamUrl) && (startProxied || forcedProxyUrl === rawStreamUrl || useFullProxy);
   const effectiveUrl = rawStreamUrl
     ? useProxy
-      ? buildProxiedStreamUrl(rawStreamUrl)
+      ? buildProxiedStreamUrl(rawStreamUrl, useFullProxy)
       : rawStreamUrl
     : '';
 
@@ -78,6 +81,11 @@ export function VideoTile({
       if (!useProxy && /^https?:\/\//i.test(rawStreamUrl)) {
         // Automatically retry once through our server-side stream proxy (bypasses CORS/hotlink blocks)
         setForcedProxyUrl(rawStreamUrl);
+        return;
+      }
+      if (useProxy && !useFullProxy && /^https?:\/\//i.test(rawStreamUrl)) {
+        // Retry once with full proxy tunneling in case a direct HTTPS segment lacked CORS headers
+        setFullProxyUrl(rawStreamUrl);
         return;
       }
       setIsLoading(false);
@@ -118,9 +126,17 @@ export function VideoTile({
         enableWorker: false,
         lowLatencyMode: false,
         maxBufferLength: 30,
+        maxMaxBufferLength: 60,
+        maxBufferHole: 0.5,
         backBufferLength: 20,
-        manifestLoadingTimeOut: 15000,
-        fragLoadingTimeOut: 20000,
+        manifestLoadingTimeOut: 20000,
+        manifestLoadingMaxRetry: 3,
+        manifestLoadingRetryDelay: 800,
+        levelLoadingTimeOut: 20000,
+        levelLoadingMaxRetry: 3,
+        fragLoadingTimeOut: 25000,
+        fragLoadingMaxRetry: 4,
+        fragLoadingRetryDelay: 800,
       });
       hlsRef.current = hls;
       hls.loadSource(effectiveUrl);
@@ -226,7 +242,7 @@ export function VideoTile({
         hlsRef.current = null;
       }
     };
-  }, [effectiveUrl, rawStreamUrl, useProxy, retryToken]);
+  }, [effectiveUrl, rawStreamUrl, useProxy, useFullProxy, retryToken]);
 
   return (
     <section

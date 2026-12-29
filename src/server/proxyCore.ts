@@ -88,12 +88,41 @@ export async function validateExternalUrl(rawUrl: string): Promise<URL> {
   return parsed;
 }
 
+const IPTV_USER_AGENTS = [
+  'VLC/3.0.18 LibVLC/3.0.18',
+  'IPTVSmartersPro/3.1.5',
+  'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36',
+];
+
+const REDIRECT_CACHE_MAX = 200;
+const REDIRECT_CACHE_TTL_MS = 30000;
+const redirectCache = new Map<string, { target: string; expiresAt: number }>();
+
+const PLAYLIST_CACHE_MAX = 100;
+const PLAYLIST_CACHE_TTL_MS = 2000;
+const playlistCache = new Map<
+  string,
+  { body: string; directSegments: boolean; expiresAt: number }
+>();
+
+function pruneMap<V>(map: Map<string, V>, maxEntries: number): void {
+  while (map.size > maxEntries) {
+    const firstKey = map.keys().next().value;
+    if (firstKey === undefined) break;
+    map.delete(firstKey);
+  }
+}
+
 export async function safeFetchWithRedirects(
   initialUrl: string,
   init: RequestInit,
-  maxRedirects = 5
+  maxRedirects = 6
 ): Promise<{ response: Response; finalUrl: string }> {
-  let currentUrl = initialUrl;
+  const cached = redirectCache.get(initialUrl);
+  const validCached = cached && Date.now() <= cached.expiresAt ? cached.target : null;
+  let currentUrl = validCached || initialUrl;
+  let lastRedirectFrom = validCached ? initialUrl : null;
+
   for (let i = 0; i <= maxRedirects; i++) {
     await validateExternalUrl(currentUrl);
     const response = await fetch(currentUrl, {
@@ -102,15 +131,70 @@ export async function safeFetchWithRedirects(
     });
     if (response.status >= 300 && response.status < 400) {
       const location = response.headers.get('location');
+      await response.body?.cancel?.().catch(() => {});
       if (!location) {
         throw new Error('لینک ئاراستەکراوە بەبێ ناونیشانی نوێ');
       }
-      currentUrl = new URL(location, currentUrl).toString();
+      const nextUrl = new URL(location, currentUrl).toString();
+      if (i === 0 && (response.status === 301 || response.status === 308)) {
+        lastRedirectFrom = initialUrl;
+      }
+      currentUrl = nextUrl;
       continue;
+    }
+    if (lastRedirectFrom && response.ok && lastRedirectFrom !== currentUrl) {
+      redirectCache.set(lastRedirectFrom, {
+        target: currentUrl,
+        expiresAt: Date.now() + REDIRECT_CACHE_TTL_MS,
+      });
+      pruneMap(redirectCache, REDIRECT_CACHE_MAX);
+    } else if (validCached && response.status >= 400) {
+      redirectCache.delete(initialUrl);
     }
     return { response, finalUrl: currentUrl };
   }
   throw new Error('ژمارەی گۆڕینی لینکەکان زۆر بوو');
+}
+
+async function resilientStreamFetch(
+  rawUrl: string,
+  baseHeaders: Record<string, string>,
+  signal: AbortSignal
+): Promise<{ response: Response; finalUrl: string }> {
+  const retryableStatuses = new Set([403, 406, 429, 502, 503, 504]);
+  let lastResult: { response: Response; finalUrl: string } | null = null;
+  let lastError: unknown = null;
+
+  for (let attempt = 0; attempt < IPTV_USER_AGENTS.length; attempt++) {
+    if (signal.aborted) break;
+    const headers: Record<string, string> = {
+      ...baseHeaders,
+      'User-Agent': IPTV_USER_AGENTS[attempt],
+    };
+    try {
+      const result = await safeFetchWithRedirects(rawUrl, { signal, headers });
+      lastResult = result;
+      if (result.response.ok || result.response.status === 206) {
+        return result;
+      }
+      if (!retryableStatuses.has(result.response.status) || attempt === IPTV_USER_AGENTS.length - 1) {
+        return result;
+      }
+      await result.response.body?.cancel?.().catch(() => {});
+      await new Promise((r) => setTimeout(r, 150));
+    } catch (err) {
+      lastError = err;
+      if (signal.aborted) throw err;
+      if (err instanceof Error && err.message.includes('ڕێگەپێدراو')) {
+        throw err;
+      }
+      if (attempt < IPTV_USER_AGENTS.length - 1) {
+        await new Promise((r) => setTimeout(r, 150));
+      }
+    }
+  }
+  if (lastResult) return lastResult;
+  throw lastError || new Error('نەتوانرا پەیوەندی بە سێرڤەری پەخش بکرێت');
 }
 
 export async function safeFetchText(url: string, maxBytes = 4 * 1024 * 1024): Promise<string> {
@@ -238,14 +322,45 @@ export async function handleXtreamProxy(req: ProxyRequest, res: ProxyResponse): 
 }
 
 export async function handleStreamProxy(req: ProxyRequest, res: ProxyResponse): Promise<void> {
+  res.setHeader('Access-Control-Allow-Origin', '*');
+  res.setHeader('Access-Control-Allow-Methods', 'GET, HEAD, OPTIONS');
+  res.setHeader('Access-Control-Allow-Headers', 'Range, Content-Type');
+  res.setHeader(
+    'Access-Control-Expose-Headers',
+    'Content-Length, Content-Range, Accept-Ranges, X-IBO-Proxy, X-IBO-Direct-Segments, X-IBO-Cache'
+  );
+  res.setHeader('Cache-Control', 'no-store');
+  res.setHeader('X-IBO-Proxy', '1');
+
+  if (req.method === 'OPTIONS') {
+    res.statusCode = 204;
+    res.end();
+    return;
+  }
+
   const rawUrl = getQueryParam(req, 'url');
+  const fullProxy = getQueryParam(req, 'fullproxy') === '1';
   if (!rawUrl || rawUrl.length > 2000) {
     sendJson(res, 400, { error: 'لینکی پەخش دروست نییە' });
     return;
   }
 
+  const cacheKey = `${fullProxy ? 'F' : 'A'}:${rawUrl}`;
+  const isPlaylistHint = /\.m3u8(\?|$|#)/i.test(rawUrl) || rawUrl.includes('/live/');
+  if (req.method === 'GET' && isPlaylistHint) {
+    const cached = playlistCache.get(cacheKey);
+    if (cached && Date.now() <= cached.expiresAt) {
+      if (cached.directSegments) {
+        res.setHeader('X-IBO-Direct-Segments', '1');
+      }
+      res.setHeader('X-IBO-Cache', 'HIT');
+      sendText(res, 200, 'application/vnd.apple.mpegurl; charset=utf-8', cached.body);
+      return;
+    }
+  }
+
   const controller = new AbortController();
-  const abortTimer = setTimeout(() => controller.abort(), 20000);
+  const abortTimer = setTimeout(() => controller.abort(), 22000);
   let headerReceived = false;
   let pipingStarted = false;
 
@@ -258,7 +373,6 @@ export async function handleStreamProxy(req: ProxyRequest, res: ProxyResponse): 
 
   try {
     const headers: Record<string, string> = {
-      'User-Agent': 'VLC/3.0.18 LibVLC/3.0.18',
       Accept: '*/*',
     };
     const range = req.headers.range;
@@ -266,17 +380,9 @@ export async function handleStreamProxy(req: ProxyRequest, res: ProxyResponse): 
       headers.Range = range.trim();
     }
 
-    const { response, finalUrl } = await safeFetchWithRedirects(rawUrl, {
-      signal: controller.signal,
-      headers,
-    });
+    const { response, finalUrl } = await resilientStreamFetch(rawUrl, headers, controller.signal);
     headerReceived = true;
     clearTimeout(abortTimer);
-
-    res.setHeader('Access-Control-Allow-Origin', '*');
-    res.setHeader('Access-Control-Expose-Headers', 'Content-Length, Content-Range, Accept-Ranges');
-    res.setHeader('Cache-Control', 'no-store');
-    res.setHeader('X-IBO-Proxy', '1');
 
     if (!response.ok && response.status !== 206) {
       sendJson(res, response.status, {
@@ -285,18 +391,51 @@ export async function handleStreamProxy(req: ProxyRequest, res: ProxyResponse): 
       return;
     }
 
+    if (req.method === 'HEAD') {
+      res.statusCode = response.status;
+      const ct = response.headers.get('content-type');
+      if (ct) res.setHeader('Content-Type', ct);
+      const cl = response.headers.get('content-length');
+      if (cl) res.setHeader('Content-Length', cl);
+      res.end();
+      return;
+    }
+
     const upstreamContentType = (response.headers.get('content-type') || '').toLowerCase();
+    const upstreamAcao = (response.headers.get('access-control-allow-origin') || '').trim();
+    const allowDirectHttps =
+      !fullProxy && finalUrl.startsWith('https://') && upstreamAcao === '*';
+    const isTextLike = upstreamContentType.startsWith('text/');
     const looksLikeM3u8 =
       upstreamContentType.includes('mpegurl') || /\.m3u8(\?|$|#)/i.test(finalUrl);
 
-    if (looksLikeM3u8) {
+    if (looksLikeM3u8 || isTextLike) {
       const text = await response.text();
       if (text.length > 4 * 1024 * 1024) {
         sendJson(res, 502, { error: 'لیستی HLS زۆر گەورەیە' });
         return;
       }
-      const rewritten = rewriteM3u8Manifest(text, finalUrl);
-      sendText(res, 200, 'application/vnd.apple.mpegurl; charset=utf-8', rewritten);
+      if (looksLikeM3u8 || text.trimStart().startsWith('#EXTM3U')) {
+        if (allowDirectHttps) {
+          res.setHeader('X-IBO-Direct-Segments', '1');
+        }
+        const rewritten = rewriteM3u8Manifest(
+          text,
+          finalUrl,
+          undefined,
+          allowDirectHttps,
+          fullProxy
+        );
+        playlistCache.set(cacheKey, {
+          body: rewritten,
+          directSegments: allowDirectHttps,
+          expiresAt: Date.now() + PLAYLIST_CACHE_TTL_MS,
+        });
+        pruneMap(playlistCache, PLAYLIST_CACHE_MAX);
+        sendText(res, 200, 'application/vnd.apple.mpegurl; charset=utf-8', rewritten);
+        return;
+      }
+      sendText(res, response.status, upstreamContentType || 'text/plain; charset=utf-8', text);
       return;
     }
 
