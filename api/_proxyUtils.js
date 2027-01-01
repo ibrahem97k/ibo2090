@@ -197,28 +197,141 @@ export async function resilientStreamFetch(rawUrl, baseHeaders, signal) {
   throw lastError || new Error('نەتوانرا پەیوەندی بە سێرڤەری پەخش بکرێت');
 }
 
-export async function safeFetchText(url, maxBytes = 4 * 1024 * 1024) {
+export async function safeFetchText(url, maxBytes = 16 * 1024 * 1024, timeoutMs = 30000) {
   const controller = new AbortController();
-  const timeout = setTimeout(() => controller.abort(), 12000);
+  const timeout = setTimeout(() => controller.abort(), timeoutMs);
+  const maxMb = Math.max(1, Math.round(maxBytes / (1024 * 1024)));
   try {
     const { response } = await safeFetchWithRedirects(url, {
       signal: controller.signal,
       headers: {
-        'User-Agent': 'IBO-IPTV-4K/1.0',
+        'User-Agent': 'VLC/3.0.18 LibVLC/3.0.18',
         Accept: '*/*',
       },
     });
     if (!response.ok) {
       throw new Error(`سێرڤەر وەڵامی هەڵەی گەڕاندەوە (${response.status})`);
     }
-    const text = await response.text();
-    if (text.length > maxBytes) {
-      throw new Error('قەبارەی فایلەکە زۆر گەورەیە (زیاتر لە 4MB)');
+    if (!response.body || typeof response.body.getReader !== 'function') {
+      const text = await response.text();
+      if (text.length > maxBytes) {
+        throw new Error(`قەبارەی فایلەکە زۆر گەورەیە (زیاتر لە ${maxMb}MB)`);
+      }
+      return text;
     }
-    return text;
+
+    const reader = response.body.getReader();
+    const decoder = new TextDecoder('utf-8');
+    let totalBytes = 0;
+    const chunks = [];
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      totalBytes += value.byteLength;
+      if (totalBytes > maxBytes) {
+        await reader.cancel().catch(() => {});
+        throw new Error(
+          `قەبارەی لیستی کەنالەکان زۆر گەورەیە (زیاتر لە ${maxMb}MB). تکایە سەرەتا بەشێک هەڵبژێرە یان وشەی گەڕان بنووسە.`
+        );
+      }
+      chunks.push(decoder.decode(value, { stream: true }));
+    }
+    chunks.push(decoder.decode());
+    return chunks.join('');
+  } catch (err) {
+    if (err instanceof Error && err.name === 'AbortError') {
+      throw new Error('وەڵامدانەوەی سێرڤەر زۆری خایاند. تکایە بەشێکی دیاریکراو هەڵبژێرە یان دووبارە هەوڵبدەرەوە.');
+    }
+    throw err;
   } finally {
     clearTimeout(timeout);
   }
+}
+
+export function compactXtreamStreams(items, options = {}) {
+  if (!Array.isArray(items)) {
+    return { data: [], totalCount: 0, filteredCount: 0, truncated: false };
+  }
+  const search = typeof options.search === 'string' ? options.search.trim().toLowerCase() : '';
+  const categoryId =
+    typeof options.categoryId === 'string' ? options.categoryId.trim() : '';
+  const categoryName =
+    typeof options.categoryName === 'string' ? options.categoryName.trim() : '';
+  const maxItems = Math.max(1, Math.min(1000, Number(options.limit) || 300));
+  const totalCount = items.length;
+
+  const matched = [];
+  let filteredCount = 0;
+  for (let i = 0; i < items.length; i++) {
+    const raw = items[i];
+    if (!raw || typeof raw !== 'object') continue;
+    const name = String(raw.name ?? '').trim();
+    const streamId = raw.stream_id ?? raw.id;
+    if (!name || streamId === undefined || streamId === null) continue;
+    const itemCatId = String(raw.category_id ?? '').trim();
+    if (categoryId && itemCatId !== categoryId) continue;
+    if (search && !name.toLowerCase().includes(search)) continue;
+    filteredCount++;
+    if (matched.length < maxItems) {
+      const icon = typeof raw.stream_icon === 'string' ? raw.stream_icon.trim() : '';
+      matched.push({
+        stream_id: streamId,
+        name: name.slice(0, 120),
+        stream_icon: /^https?:\/\//i.test(icon) ? icon.slice(0, 500) : '',
+        category_id: itemCatId,
+        category_name: categoryName || String(raw.category_name ?? '').trim().slice(0, 60),
+      });
+    }
+  }
+  return {
+    data: matched,
+    totalCount,
+    filteredCount,
+    truncated: filteredCount > matched.length,
+  };
+}
+
+export function filterCompactM3u(content, options = {}) {
+  const search = typeof options.search === 'string' ? options.search.trim().toLowerCase() : '';
+  const maxItems = Math.max(1, Math.min(1000, Number(options.limit) || 300));
+  const lines = String(content || '').split(/\r?\n/);
+  const output = ['#EXTM3U'];
+  let pendingExtinf = '';
+  let totalCount = 0;
+  let matchedCount = 0;
+  let includedCount = 0;
+
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i].trim();
+    if (!line) continue;
+    if (line.startsWith('#EXTINF')) {
+      pendingExtinf = line;
+      continue;
+    }
+    if (line.startsWith('#')) continue;
+    if (/^https?:\/\//i.test(line)) {
+      totalCount++;
+      const matches =
+        !search ||
+        pendingExtinf.toLowerCase().includes(search) ||
+        line.toLowerCase().includes(search);
+      if (matches) {
+        matchedCount++;
+        if (includedCount < maxItems) {
+          if (pendingExtinf) output.push(pendingExtinf);
+          output.push(line);
+          includedCount++;
+        }
+      }
+      pendingExtinf = '';
+    }
+  }
+  return {
+    content: output.join('\n'),
+    totalCount,
+    filteredCount: matchedCount,
+    truncated: matchedCount > includedCount,
+  };
 }
 
 export function rewriteM3u8Manifest(

@@ -10,6 +10,7 @@ import {
   Users,
 } from 'lucide-react';
 import { type FormEvent, useEffect, useState } from 'react';
+import firebaseConfig from '../../firebase-applet-config.json';
 import {
   deleteChannelsByIds,
   removeChannel,
@@ -86,6 +87,7 @@ export function AdminView({
   const [confirmClearAll, setConfirmClearAll] = useState(false);
   const [authBusy, setAuthBusy] = useState(false);
   const [authError, setAuthError] = useState<string | null>(null);
+  const [unauthorizedHost, setUnauthorizedHost] = useState<string | null>(null);
 
   const isAdminUser = Boolean(
     user?.email && user.email.toLowerCase() === ADMIN_EMAIL.toLowerCase()
@@ -93,6 +95,7 @@ export function AdminView({
 
   const handleSignInClick = async () => {
     setAuthError(null);
+    setUnauthorizedHost(null);
     setAuthBusy(true);
     try {
       await onSignIn();
@@ -100,8 +103,9 @@ export function AdminView({
       const code = (err as { code?: string })?.code || '';
       const host = typeof window !== 'undefined' ? window.location.hostname : '';
       if (code === 'auth/unauthorized-domain') {
+        setUnauthorizedHost(host);
         setAuthError(
-          `ئەم دۆمەینە (${host}) لە Firebase ڕێگەی پێنەدراوە. بچۆ ناو Firebase Console → Authentication → Settings → Authorized domains و "${host}" زیاد بکە.`
+          `ئەم دۆمەینە (${host}) لە پڕۆژەی دروستی Firebase (${firebaseConfig.projectId}) ڕێگەی پێنەدراوە.`
         );
       } else if (code === 'auth/popup-blocked') {
         setAuthError(
@@ -153,8 +157,28 @@ export function AdminView({
           </p>
         </div>
         {authError && (
-          <div className="rounded-xl bg-red-500/10 border border-red-500/30 p-3.5 text-xs text-red-300 leading-relaxed text-right">
-            {authError}
+          <div className="rounded-xl bg-red-500/10 border border-red-500/30 p-3.5 text-xs text-red-300 leading-relaxed text-right space-y-2.5">
+            <p>{authError}</p>
+            {unauthorizedHost && (
+              <div className="space-y-2 pt-1 border-t border-red-500/20">
+                <p className="text-neutral-200">
+                  دڵنیابە پڕۆژەکە{' '}
+                  <strong dir="ltr" className="font-mono text-[#E5A93B]">
+                    {firebaseConfig.projectId}
+                  </strong>{' '}
+                  ـە، پاشان <span dir="ltr" className="font-mono text-white">{unauthorizedHost}</span>{' '}
+                  لە بەشی Authorized domains زیاد بکە.
+                </p>
+                <a
+                  href={`https://console.firebase.google.com/project/${firebaseConfig.projectId}/authentication/settings`}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="inline-flex items-center justify-center w-full min-h-[38px] px-3 rounded-lg bg-red-500/20 hover:bg-red-500/30 border border-red-500/40 text-white font-semibold transition-colors"
+                >
+                  کردنەوەی پڕۆژەی دروست لە Firebase
+                </a>
+              </div>
+            )}
           </div>
         )}
         <button
@@ -417,7 +441,7 @@ export function AdminView({
             <div className="px-5 py-3.5 border-b border-white/10">
               <h2 className="text-sm font-bold text-white">بینەرە سەرهێڵەکانی ئێستا</h2>
             </div>
-            <div className="divide-y divide-white/5">
+            <div className="divide-y divide-neutral-200/6">
               {onlineSessions.length === 0 ? (
                 <div className="px-5 py-8 text-center text-xs text-neutral-500">
                   لەم چرکەیەدا هیچ دانیشتنێکی سەرهێڵی تر تۆمار نەکراوە.
@@ -506,10 +530,10 @@ export function AdminView({
             <p className="text-[11px] text-neutral-400">
               لینکی <span className="font-mono">http://</span> و <span className="font-mono">https://</span> (فۆرماتی <span className="font-mono">.m3u8</span> یان <span className="font-mono">.mp4</span>) ڕاستەوخۆ پشتگیری دەکرێن لە ڕێگەی پڕۆکسی ناوخۆییەوە.
             </p>
-            {chFeedback && <p className="text-xs text-[#5EE29E]">{chFeedback}</p>}
+            {chFeedback && <p className="text-xs text-[#F0B84D]">{chFeedback}</p>}
           </form>
 
-          <div className="bg-[#111419] border border-white/10 rounded-2xl divide-y divide-white/5 overflow-hidden">
+          <div className="bg-[#111419] border border-white/10 rounded-2xl divide-y divide-neutral-200/6 overflow-hidden">
             {channels.length === 0 ? (
               <div className="px-4 py-10 text-center text-xs text-neutral-400">
                 هیچ کەنالێک نییە. لە سەرەوە یان لە بەشی هاوردەکردن کەنالەکانت زیاد بکە.
@@ -661,10 +685,10 @@ export function AdminView({
               <Plus className="w-4 h-4" />
               پاشەکەوتکردنی ناوەڕۆک
             </button>
-            {medFeedback && <p className="text-xs text-[#5EE29E]">{medFeedback}</p>}
+            {medFeedback && <p className="text-xs text-[#F0B84D]">{medFeedback}</p>}
           </form>
 
-          <div className="bg-[#111419] border border-white/10 rounded-2xl divide-y divide-white/5 overflow-hidden">
+          <div className="bg-[#111419] border border-white/10 rounded-2xl divide-y divide-neutral-200/6 overflow-hidden">
             {media.map((m) => (
               <div key={m.id} className="px-4 py-3 flex items-center justify-between gap-3">
                 <div className="min-w-0">

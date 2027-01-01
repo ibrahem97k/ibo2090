@@ -5,6 +5,7 @@ import {
   buildXtreamStreamUrl,
   calculateExpiryIso,
   detectDeviceType,
+  formatCategoryLabel,
   formatChannelNumber,
   generateActivationCode,
   generateDeviceId,
@@ -109,6 +110,9 @@ test('detectDeviceType identifies Smart TV, mobile, and desktop agents', () => {
   assert.equal(detectDeviceType('Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 Mobile)'), 'mobile');
   assert.equal(detectDeviceType('Mozilla/5.0 (Windows NT 10.0; Win64; x64)'), 'desktop');
   assert.equal(formatChannelNumber(7), '007');
+  assert.equal(formatCategoryLabel('13'), 'پەخشی ڕاستەوخۆ');
+  assert.equal(formatCategoryLabel(''), 'پەخشی ڕاستەوخۆ');
+  assert.equal(formatCategoryLabel('کوردستان'), 'کوردستان');
   assert.equal(inferQuality('Sports 1080p'), 'FHD');
 });
 

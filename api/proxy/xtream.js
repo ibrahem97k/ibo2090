@@ -1,9 +1,12 @@
 import {
+  compactXtreamStreams,
   readJsonBody,
   safeFetchText,
   sendJson,
   validateExternalUrl,
 } from '../_proxyUtils.js';
+
+const MAX_XTREAM_UPSTREAM_BYTES = 64 * 1024 * 1024;
 
 export default async function handler(req, res) {
   if (req.method !== 'POST') {
@@ -16,6 +19,10 @@ export default async function handler(req, res) {
     const username = typeof body.username === 'string' ? body.username : '';
     const password = typeof body.password === 'string' ? body.password : '';
     const action = typeof body.action === 'string' ? body.action : '';
+    const categoryId = typeof body.categoryId === 'string' ? body.categoryId.trim() : '';
+    const categoryName = typeof body.categoryName === 'string' ? body.categoryName.trim() : '';
+    const search = typeof body.search === 'string' ? body.search.trim() : '';
+    const limit = Number(body.limit) || 300;
 
     if (!serverUrl || !username || !password) {
       sendJson(res, 400, { error: 'سێرڤەر و ناوی بەکارهێنەر و وشەی نهێنی پێویستن' });
@@ -36,10 +43,49 @@ export default async function handler(req, res) {
     if (safeAction) {
       apiUrl.searchParams.set('action', safeAction);
     }
+    if (safeAction === 'get_live_streams' && categoryId) {
+      apiUrl.searchParams.set('category_id', categoryId);
+    }
     const validated = await validateExternalUrl(apiUrl.toString());
-    const raw = await safeFetchText(validated.toString(), 6 * 1024 * 1024);
-    const data = JSON.parse(raw);
-    sendJson(res, 200, { data });
+    const raw = await safeFetchText(validated.toString(), MAX_XTREAM_UPSTREAM_BYTES, 35000);
+    const parsed = JSON.parse(raw);
+
+    if (safeAction === 'get_live_categories') {
+      const cats = Array.isArray(parsed)
+        ? parsed
+            .filter((c) => c && typeof c === 'object' && c.category_id !== undefined)
+            .map((c) => ({
+              category_id: String(c.category_id),
+              category_name: String(c.category_name ?? c.category_id).trim().slice(0, 80),
+            }))
+        : [];
+      sendJson(res, 200, { data: cats, totalCount: cats.length });
+      return;
+    }
+
+    if (safeAction === 'get_live_streams') {
+      const compacted = compactXtreamStreams(parsed, {
+        search,
+        categoryId,
+        categoryName,
+        limit,
+      });
+      sendJson(res, 200, compacted);
+      return;
+    }
+
+    if (Array.isArray(parsed)) {
+      const capped = parsed.slice(0, Math.max(1, Math.min(500, limit)));
+      sendJson(res, 200, {
+        data: capped,
+        totalCount: parsed.length,
+        filteredCount: parsed.length,
+        truncated: parsed.length > capped.length,
+      });
+      return;
+    }
+
+    sendJson(res, 200, { data: parsed });
   } catch (err) {
     const message =
       err instanceof Error ? err.message : 'نەتوانرا پەیوەندی بە سێرڤەری Xtream بکرێت';

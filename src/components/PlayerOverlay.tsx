@@ -20,6 +20,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { Channel, Episode, MediaItem, MultiViewLayout } from '../types';
 import { CHANNEL_CATEGORIES } from '../types';
 import {
+  formatCategoryLabel,
   formatChannelNumber,
   resizeMultiViewSlots,
   setSlotChannel,
@@ -126,22 +127,30 @@ export function PlayerOverlay({
     : '';
 
   const availableCategories = useMemo(() => {
-    const present = new Set(channels.map((c) => c.category));
+    const present = new Set(channels.map((c) => formatCategoryLabel(c.category)));
     return CHANNEL_CATEGORIES.filter((cat) => cat === 'هەمووی' || present.has(cat));
+  }, [channels]);
+
+  const channelIndexMap = useMemo(() => {
+    const map = new Map<string, number>();
+    channels.forEach((c, idx) => map.set(c.id, idx + 1));
+    return map;
   }, [channels]);
 
   const filteredChannels = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
     return channels.filter((ch) => {
-      if (selectedCategory !== 'هەمووی' && ch.category !== selectedCategory) return false;
+      const catLabel = formatCategoryLabel(ch.category);
+      if (selectedCategory !== 'هەمووی' && catLabel !== selectedCategory) return false;
       if (!q) return true;
       return (
         ch.title.toLowerCase().includes(q) ||
-        ch.category.toLowerCase().includes(q) ||
-        String(ch.channelNumber).includes(q)
+        catLabel.toLowerCase().includes(q) ||
+        String(ch.channelNumber).includes(q) ||
+        String(channelIndexMap.get(ch.id) || '').includes(q)
       );
     });
-  }, [channels, selectedCategory, searchQuery]);
+  }, [channels, selectedCategory, searchQuery, channelIndexMap]);
 
   // Keep media info bar visible briefly on episode change
   useEffect(() => {
@@ -590,7 +599,7 @@ export function PlayerOverlay({
                 {layout > 1 && (
                   <>
                     <span aria-hidden="true">·</span>
-                    <span className="font-sans text-[#F2BE54]">شاشەی {selectedSlotIndex + 1}</span>
+                    <span className="font-sans text-[#F0B84D]">شاشەی {selectedSlotIndex + 1}</span>
                   </>
                 )}
               </div>
@@ -699,7 +708,7 @@ export function PlayerOverlay({
               aria-label={guideOpen ? 'شاردنەوەی لیستی کەنالەکان' : 'کردنەوەی لیستی کەنالەکان'}
               className={`min-h-[38px] px-3 rounded-lg text-xs font-bold inline-flex items-center gap-1.5 transition-colors whitespace-nowrap ${
                 guideOpen
-                  ? 'bg-[#E5A93B]/20 text-[#F2BE54] border border-[#E5A93B]/50'
+                  ? 'bg-[#E5A93B]/20 text-[#F0B84D] border border-[#E5A93B]/50'
                   : 'bg-[#E5A93B] text-[#090B0E] hover:bg-[#F0B84D]'
               }`}
             >
@@ -780,7 +789,7 @@ export function PlayerOverlay({
               {/* Channel Rows */}
               <div
                 ref={osdListRef}
-                className="flex-1 overflow-y-auto tv-osd-scroll divide-y divide-white/5"
+                className="flex-1 overflow-y-auto tv-osd-scroll divide-y divide-neutral-200/6"
               >
                 {filteredChannels.length === 0 ? (
                   <div className="p-6 text-center text-xs text-neutral-400">
@@ -795,7 +804,8 @@ export function PlayerOverlay({
                     const isPlayingInSelected =
                       slots[selectedSlotIndex]?.id === ch.id;
                     const isHighlighted = idx === highlightedIndex;
-                    const globalNum = channels.findIndex((c) => c.id === ch.id) + 1;
+                    const globalNum = channelIndexMap.get(ch.id) ?? 1;
+                    const catLabel = formatCategoryLabel(ch.category);
 
                     return (
                       <button
@@ -824,7 +834,7 @@ export function PlayerOverlay({
                         <ChannelLogo
                           title={ch.title}
                           logoUrl={ch.logoUrl}
-                          category={ch.category}
+                          category={catLabel}
                           size="sm"
                         />
                         <div className="min-w-0 flex-1">
@@ -832,7 +842,7 @@ export function PlayerOverlay({
                             {ch.title}
                           </div>
                           <div className="text-[11px] text-neutral-400 truncate">
-                            {ch.category} · <span className="font-mono">{ch.quality}</span>
+                            {catLabel} · <span className="font-mono">{ch.quality}</span>
                           </div>
                         </div>
 
@@ -1047,7 +1057,7 @@ export function PlayerOverlay({
         {guideOpen && activeMedia && (
           <div
             data-testid="satellite-channel-guide"
-            className="absolute inset-y-0 right-0 z-20 w-full max-w-md bg-[#0B0E13]/95 backdrop-blur-md border-l border-white/15 flex flex-col shadow-2xl"
+            className="absolute inset-y-0 right-0 z-20 w-full max-w-md bg-[#0B0E13]/95 backdrop-blur-md border-l border-white/12 flex flex-col shadow-2xl"
           >
             <div className="p-4 border-b border-white/10 flex items-center justify-between gap-3">
               <div>
@@ -1065,7 +1075,7 @@ export function PlayerOverlay({
                 <X className="w-4 h-4" />
               </button>
             </div>
-            <div className="flex-1 overflow-y-auto tv-osd-scroll divide-y divide-white/5">
+            <div className="flex-1 overflow-y-auto tv-osd-scroll divide-y divide-neutral-200/6">
               {activeMedia.item.episodes.map((ep) => {
                 const isCurrent = activeMedia.episode?.number === ep.number;
                 return (

@@ -197,28 +197,158 @@ async function resilientStreamFetch(
   throw lastError || new Error('نەتوانرا پەیوەندی بە سێرڤەری پەخش بکرێت');
 }
 
-export async function safeFetchText(url: string, maxBytes = 4 * 1024 * 1024): Promise<string> {
+export async function safeFetchText(
+  url: string,
+  maxBytes = 16 * 1024 * 1024,
+  timeoutMs = 30000
+): Promise<string> {
   const controller = new AbortController();
-  const timeout = setTimeout(() => controller.abort(), 12000);
+  const timeout = setTimeout(() => controller.abort(), timeoutMs);
+  const maxMb = Math.max(1, Math.round(maxBytes / (1024 * 1024)));
   try {
     const { response } = await safeFetchWithRedirects(url, {
       signal: controller.signal,
       headers: {
-        'User-Agent': 'IBO-IPTV-4K/1.0',
+        'User-Agent': 'VLC/3.0.18 LibVLC/3.0.18',
         Accept: '*/*',
       },
     });
     if (!response.ok) {
       throw new Error(`سێرڤەر وەڵامی هەڵەی گەڕاندەوە (${response.status})`);
     }
-    const text = await response.text();
-    if (text.length > maxBytes) {
-      throw new Error('قەبارەی فایلەکە زۆر گەورەیە (زیاتر لە 4MB)');
+    if (!response.body || typeof response.body.getReader !== 'function') {
+      const text = await response.text();
+      if (text.length > maxBytes) {
+        throw new Error(`قەبارەی فایلەکە زۆر گەورەیە (زیاتر لە ${maxMb}MB)`);
+      }
+      return text;
     }
-    return text;
+
+    const reader = response.body.getReader();
+    const decoder = new TextDecoder('utf-8');
+    let totalBytes = 0;
+    const chunks: string[] = [];
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      totalBytes += value.byteLength;
+      if (totalBytes > maxBytes) {
+        await reader.cancel().catch(() => {});
+        throw new Error(
+          `قەبارەی لیستی کەنالەکان زۆر گەورەیە (زیاتر لە ${maxMb}MB). تکایە سەرەتا بەشێک هەڵبژێرە یان وشەی گەڕان بنووسە.`
+        );
+      }
+      chunks.push(decoder.decode(value, { stream: true }));
+    }
+    chunks.push(decoder.decode());
+    return chunks.join('');
+  } catch (err) {
+    if (err instanceof Error && err.name === 'AbortError') {
+      throw new Error('وەڵامدانەوەی سێرڤەر زۆری خایاند. تکایە بەشێکی دیاریکراو هەڵبژێرە یان دووبارە هەوڵبدەرەوە.');
+    }
+    throw err;
   } finally {
     clearTimeout(timeout);
   }
+}
+
+export function compactXtreamStreams(
+  items: unknown,
+  options: { search?: string; categoryId?: string; categoryName?: string; limit?: number } = {}
+) {
+  if (!Array.isArray(items)) {
+    return { data: [], totalCount: 0, filteredCount: 0, truncated: false };
+  }
+  const search = typeof options.search === 'string' ? options.search.trim().toLowerCase() : '';
+  const categoryId = typeof options.categoryId === 'string' ? options.categoryId.trim() : '';
+  const categoryName = typeof options.categoryName === 'string' ? options.categoryName.trim() : '';
+  const maxItems = Math.max(1, Math.min(1000, Number(options.limit) || 300));
+  const totalCount = items.length;
+
+  const matched: Array<{
+    stream_id: unknown;
+    name: string;
+    stream_icon: string;
+    category_id: string;
+    category_name: string;
+  }> = [];
+  let filteredCount = 0;
+
+  for (let i = 0; i < items.length; i++) {
+    const raw = items[i] as Record<string, unknown> | null;
+    if (!raw || typeof raw !== 'object') continue;
+    const name = String(raw.name ?? '').trim();
+    const streamId = raw.stream_id ?? raw.id;
+    if (!name || streamId === undefined || streamId === null) continue;
+    const itemCatId = String(raw.category_id ?? '').trim();
+    if (categoryId && itemCatId !== categoryId) continue;
+    if (search && !name.toLowerCase().includes(search)) continue;
+    filteredCount++;
+    if (matched.length < maxItems) {
+      const icon = typeof raw.stream_icon === 'string' ? raw.stream_icon.trim() : '';
+      matched.push({
+        stream_id: streamId,
+        name: name.slice(0, 120),
+        stream_icon: /^https?:\/\//i.test(icon) ? icon.slice(0, 500) : '',
+        category_id: itemCatId,
+        category_name: categoryName || String(raw.category_name ?? '').trim().slice(0, 60),
+      });
+    }
+  }
+
+  return {
+    data: matched,
+    totalCount,
+    filteredCount,
+    truncated: filteredCount > matched.length,
+  };
+}
+
+export function filterCompactM3u(
+  content: string,
+  options: { search?: string; limit?: number } = {}
+) {
+  const search = typeof options.search === 'string' ? options.search.trim().toLowerCase() : '';
+  const maxItems = Math.max(1, Math.min(1000, Number(options.limit) || 300));
+  const lines = String(content || '').split(/\r?\n/);
+  const output = ['#EXTM3U'];
+  let pendingExtinf = '';
+  let totalCount = 0;
+  let matchedCount = 0;
+  let includedCount = 0;
+
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i].trim();
+    if (!line) continue;
+    if (line.startsWith('#EXTINF')) {
+      pendingExtinf = line;
+      continue;
+    }
+    if (line.startsWith('#')) continue;
+    if (/^https?:\/\//i.test(line)) {
+      totalCount++;
+      const matches =
+        !search ||
+        pendingExtinf.toLowerCase().includes(search) ||
+        line.toLowerCase().includes(search);
+      if (matches) {
+        matchedCount++;
+        if (includedCount < maxItems) {
+          if (pendingExtinf) output.push(pendingExtinf);
+          output.push(line);
+          includedCount++;
+        }
+      }
+      pendingExtinf = '';
+    }
+  }
+
+  return {
+    content: output.join('\n'),
+    totalCount,
+    filteredCount: matchedCount,
+    truncated: matchedCount > includedCount,
+  };
 }
 
 async function readJsonBody(req: ProxyRequest): Promise<Record<string, unknown>> {
@@ -270,13 +400,15 @@ export async function handleM3uProxy(req: ProxyRequest, res: ProxyResponse): Pro
   try {
     const body = await readJsonBody(req);
     const url = typeof body.url === 'string' ? body.url : '';
+    const search = typeof body.search === 'string' ? body.search.trim() : '';
+    const limit = Number(body.limit) || 300;
     if (!url || url.length > 2000) {
       sendJson(res, 400, { error: 'تکایە لینکی M3U بنووسە' });
       return;
     }
     const validated = await validateExternalUrl(url);
-    const content = await safeFetchText(validated.toString());
-    sendJson(res, 200, { content });
+    const rawContent = await safeFetchText(validated.toString(), 40 * 1024 * 1024, 35000);
+    sendJson(res, 200, filterCompactM3u(rawContent, { search, limit }));
   } catch (err) {
     const message = err instanceof Error ? err.message : 'هەڵەیەک لە خوێندنەوەی لینکی M3U ڕوویدا';
     sendJson(res, 400, { error: message });
@@ -290,6 +422,10 @@ export async function handleXtreamProxy(req: ProxyRequest, res: ProxyResponse): 
     const username = typeof body.username === 'string' ? body.username : '';
     const password = typeof body.password === 'string' ? body.password : '';
     const action = typeof body.action === 'string' ? body.action : '';
+    const categoryId = typeof body.categoryId === 'string' ? body.categoryId.trim() : '';
+    const categoryName = typeof body.categoryName === 'string' ? body.categoryName.trim() : '';
+    const search = typeof body.search === 'string' ? body.search.trim() : '';
+    const limit = Number(body.limit) || 300;
 
     if (!serverUrl || !username || !password) {
       sendJson(res, 400, { error: 'سێرڤەر و ناوی بەکارهێنەر و وشەی نهێنی پێویستن' });
@@ -310,10 +446,55 @@ export async function handleXtreamProxy(req: ProxyRequest, res: ProxyResponse): 
     if (safeAction) {
       apiUrl.searchParams.set('action', safeAction);
     }
+    if (safeAction === 'get_live_streams' && categoryId) {
+      apiUrl.searchParams.set('category_id', categoryId);
+    }
     const validated = await validateExternalUrl(apiUrl.toString());
-    const raw = await safeFetchText(validated.toString(), 6 * 1024 * 1024);
-    const data = JSON.parse(raw);
-    sendJson(res, 200, { data });
+    const raw = await safeFetchText(validated.toString(), 64 * 1024 * 1024, 35000);
+    const parsed = JSON.parse(raw) as unknown;
+
+    if (safeAction === 'get_live_categories') {
+      const cats = Array.isArray(parsed)
+        ? parsed
+            .filter(
+              (c): c is Record<string, unknown> =>
+                Boolean(c && typeof c === 'object' && (c as Record<string, unknown>).category_id !== undefined)
+            )
+            .map((c) => ({
+              category_id: String(c.category_id),
+              category_name: String(c.category_name ?? c.category_id).trim().slice(0, 80),
+            }))
+        : [];
+      sendJson(res, 200, { data: cats, totalCount: cats.length });
+      return;
+    }
+
+    if (safeAction === 'get_live_streams') {
+      sendJson(
+        res,
+        200,
+        compactXtreamStreams(parsed, {
+          search,
+          categoryId,
+          categoryName,
+          limit,
+        })
+      );
+      return;
+    }
+
+    if (Array.isArray(parsed)) {
+      const capped = parsed.slice(0, Math.max(1, Math.min(500, limit)));
+      sendJson(res, 200, {
+        data: capped,
+        totalCount: parsed.length,
+        filteredCount: parsed.length,
+        truncated: parsed.length > capped.length,
+      });
+      return;
+    }
+
+    sendJson(res, 200, { data: parsed });
   } catch (err) {
     const message =
       err instanceof Error ? err.message : 'نەتوانرا پەیوەندی بە سێرڤەری Xtream بکرێت';

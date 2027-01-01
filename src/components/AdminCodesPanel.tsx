@@ -104,7 +104,7 @@ export function AdminCodesPanel({ codes, devices }: AdminCodesPanelProps) {
         </p>
       )}
       {statusMsg && (
-        <p role="status" className="text-xs text-[#5EE29E] bg-[#5EE29E]/10 border border-[#5EE29E]/20 rounded-xl px-4 py-2.5">
+        <p role="status" className="text-xs text-[#F0B84D] bg-[#F0B84D]/10 border border-[#F0B84D]/20 rounded-xl px-4 py-2.5">
           {statusMsg}
         </p>
       )}
@@ -212,7 +212,7 @@ export function AdminCodesPanel({ codes, devices }: AdminCodesPanelProps) {
         </div>
         <div className="overflow-x-auto">
           <table className="w-full text-right text-xs">
-            <thead className="bg-[#0D1016] text-neutral-400 border-b border-white/10">
+            <thead className="bg-[#0B0E13] text-neutral-400 border-b border-white/10">
               <tr>
                 <th className="px-4 py-3 font-medium">کۆد</th>
                 <th className="px-4 py-3 font-medium">پاکێج</th>
@@ -222,7 +222,7 @@ export function AdminCodesPanel({ codes, devices }: AdminCodesPanelProps) {
                 <th className="px-4 py-3 font-medium text-left">کردار</th>
               </tr>
             </thead>
-            <tbody className="divide-y divide-white/5">
+            <tbody className="divide-y divide-neutral-200/6">
               {codes.length === 0 ? (
                 <tr>
                   <td colSpan={6} className="px-4 py-8 text-center text-neutral-500">
@@ -246,7 +246,7 @@ export function AdminCodesPanel({ codes, devices }: AdminCodesPanelProps) {
                             c.status === 'unused'
                               ? 'text-neutral-300'
                               : c.status === 'active'
-                                ? 'text-[#5EE29E]'
+                                ? 'text-[#F0B84D]'
                                 : 'text-red-400'
                           }
                         >
@@ -270,7 +270,7 @@ export function AdminCodesPanel({ codes, devices }: AdminCodesPanelProps) {
                             className="p-2 rounded-lg bg-white/5 hover:bg-white/15 text-neutral-200"
                           >
                             {copiedCode === c.code ? (
-                              <Check className="w-3.5 h-3.5 text-[#5EE29E]" />
+                              <Check className="w-3.5 h-3.5 text-[#F0B84D]" />
                             ) : (
                               <Copy className="w-3.5 h-3.5" />
                             )}
@@ -310,7 +310,7 @@ export function AdminCodesPanel({ codes, devices }: AdminCodesPanelProps) {
         </div>
         <div className="overflow-x-auto">
           <table className="w-full text-right text-xs">
-            <thead className="bg-[#0D1016] text-neutral-400 border-b border-white/10">
+            <thead className="bg-[#0B0E13] text-neutral-400 border-b border-white/10">
               <tr>
                 <th className="px-4 py-3 font-medium">کۆدی ئامێر</th>
                 <th className="px-4 py-3 font-medium">کڕیار / جۆر</th>
@@ -320,7 +320,7 @@ export function AdminCodesPanel({ codes, devices }: AdminCodesPanelProps) {
                 <th className="px-4 py-3 font-medium text-left">کردار</th>
               </tr>
             </thead>
-            <tbody className="divide-y divide-white/5">
+            <tbody className="divide-y divide-neutral-200/6">
               {devices.length === 0 ? (
                 <tr>
                   <td colSpan={6} className="px-4 py-8 text-center text-neutral-500">
@@ -341,7 +341,7 @@ export function AdminCodesPanel({ codes, devices }: AdminCodesPanelProps) {
                       <td className="px-4 py-3 text-neutral-200">{planLabel(d.plan)}</td>
                       <td className="px-4 py-3 font-mono tabular-nums text-[#E5A93B]">{days}</td>
                       <td className="px-4 py-3">
-                        <span className={d.status === 'active' && days > 0 ? 'text-[#5EE29E]' : 'text-red-400'}>
+                        <span className={d.status === 'active' && days > 0 ? 'text-[#F0B84D]' : 'text-red-400'}>
                           {d.status === 'active' && days > 0 ? 'چالاکە' : 'ڕاگیراوە / بەسەرچووە'}
                         </span>
                       </td>

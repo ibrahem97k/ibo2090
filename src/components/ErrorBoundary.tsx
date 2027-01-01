@@ -29,8 +29,8 @@ export class ErrorBoundary extends Component<Props, State> {
   public render() {
     if (this.state.hasError) {
       return (
-        <div className="min-h-screen bg-[#090B0E] text-[#F4F5F7] flex items-center justify-center p-6">
-          <div className="max-w-md w-full bg-[#111419] border border-white/10 rounded-2xl p-8 text-center space-y-4">
+        <div className="min-h-screen bg-[#090B0E] text-[#F1F5F9] flex items-center justify-center p-6">
+          <div className="max-w-md w-full bg-[#111419] border border-white/10 rounded-3xl p-8 text-center space-y-4">
             <h1 className="text-xl font-bold text-[#E5A93B]">کێشەیەک لە پیشانداندا ڕوویدا</h1>
             <p className="text-sm text-neutral-400 break-words">{this.state.message}</p>
             <button

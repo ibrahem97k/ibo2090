@@ -413,7 +413,7 @@ export function VideoTile({
             e.stopPropagation();
             onSelect();
           }}
-          className="w-full h-full flex flex-col items-center justify-center p-4 text-center gap-2 bg-[#0D1016] hover:bg-[#12161E] transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[#E5A93B]"
+          className="w-full h-full flex flex-col items-center justify-center p-4 text-center gap-2 bg-[#0B0E13] hover:bg-[#171B22] transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[#E5A93B]"
         >
           <Tv className={`w-6 h-6 ${isSelected ? 'text-[#E5A93B]' : 'text-neutral-500'}`} />
           <span className="font-mono tabular-nums text-sm font-bold text-[#E5A93B]">

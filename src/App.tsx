@@ -11,6 +11,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ActivationView } from './components/ActivationView';
 import { AdminView } from './components/AdminView';
 import { ErrorBoundary } from './components/ErrorBoundary';
+import { KurdistanFlag, KurdistanRibbon } from './components/KurdistanFlag';
 import { LiveChannelsView } from './components/LiveChannelsView';
 import { LiveClock } from './components/LiveClock';
 import { MediaLibraryView } from './components/MediaLibraryView';
@@ -169,7 +170,6 @@ export default function App() {
       );
       setRawChannels(userChannels);
 
-      // If admin is signed in and legacy demo channels still exist in Firestore, delete them once
       const isAdmin =
         user?.email && user.email.toLowerCase() === ADMIN_EMAIL.toLowerCase();
       if (isAdmin && !cleanedLegacyRef.current) {
@@ -328,7 +328,7 @@ export default function App() {
     setActiveMedia({ item, episode: episode || item.episodes[0] });
   };
 
-  const navItems: { key: AppView; label: string; shortLabel: string; icon: typeof Tv }[] = [
+  const primaryNav: { key: AppView; label: string; shortLabel: string; icon: typeof Tv }[] = [
     { key: 'live', label: 'کەنالەکان', shortLabel: 'کەنال', icon: Tv },
     { key: 'movies', label: 'فیلمەکان', shortLabel: 'فیلم', icon: Film },
     { key: 'series', label: 'دراماکان', shortLabel: 'دراما', icon: Clapperboard },
@@ -337,193 +337,214 @@ export default function App() {
 
   return (
     <ErrorBoundary>
-      <div className="min-h-screen bg-[#090B0E] text-[#F4F5F7] flex flex-col pb-20 md:pb-0">
-        {/* Top Bar Contract: Brand Wordmark | 4 Single-Line Nav Links | Primary Action */}
-        <header className="sticky top-0 z-30 bg-[#090B0E]/90 backdrop-blur-md border-b border-white/8">
-          <div className="max-w-[1440px] mx-auto px-4 sm:px-6 h-16 flex items-center justify-between gap-8">
-            {/* Zone 1: Brand Wordmark */}
+      <div className="min-h-screen bg-[#090B0E] text-[#F4F5F7] flex flex-col">
+        {/* Sticky Top Navigation Header with Kurdistan Flag Ribbon */}
+        <header className="sticky top-0 z-30 bg-[#090B0E]/92 backdrop-blur-md border-b border-white/8">
+          <KurdistanRibbon />
+          <div className="max-w-[1380px] mx-auto px-4 sm:px-6 lg:px-8 h-14 sm:h-16 flex items-center justify-between gap-4">
+            {/* Brand Wordmark + Kurdistan Flag (RTL start = right edge) */}
             <button
               type="button"
               dir="ltr"
               onClick={() => setView('live')}
-              className="text-lg sm:text-xl font-extrabold tracking-tight text-white whitespace-nowrap shrink-0 flex items-center gap-1.5"
+              className="flex items-center gap-2.5 text-lg sm:text-xl font-extrabold tracking-tight text-white whitespace-nowrap shrink-0 hover:opacity-90 transition-opacity"
             >
-              <span>IBO</span>
-              <span className="text-[#E5A93B]">IPTV 4K</span>
+              <KurdistanFlag size="sm" />
+              <span>
+                IBO <span className="text-[#E5A93B]">IPTV 4K</span>
+              </span>
             </button>
 
-            {/* Zone 2: Desktop Single-Line Navigation Links */}
+            {/* Desktop Center Horizontal Navigation */}
             <nav
-              className="hidden md:flex items-center gap-6 text-sm font-medium text-neutral-300"
-              aria-label="سەرەکی"
+              aria-label="گەڕانی سەرەکی"
+              className="hidden md:flex items-center gap-1 lg:gap-2"
             >
-              {navItems.map((item) => (
-                <button
-                  key={item.key}
-                  type="button"
-                  onClick={() => setView(item.key)}
-                  className={`py-1.5 whitespace-nowrap shrink-0 transition-colors border-b-2 ${
-                    view === item.key
-                      ? 'text-white border-[#E5A93B]'
-                      : 'border-transparent hover:text-white'
-                  }`}
-                >
-                  {item.label}
-                </button>
-              ))}
+              {primaryNav.map((item) => {
+                const active = view === item.key;
+                return (
+                  <button
+                    key={item.key}
+                    type="button"
+                    onClick={() => setView(item.key)}
+                    className={`relative px-3.5 lg:px-4 h-16 inline-flex items-center text-sm font-semibold whitespace-nowrap shrink-0 transition-colors ${
+                      active ? 'text-[#E5A93B]' : 'text-neutral-300 hover:text-white'
+                    }`}
+                  >
+                    <span>{item.label}</span>
+                    {active && (
+                      <span
+                        aria-hidden="true"
+                        className="absolute bottom-0 inset-x-3 h-[2px] rounded-t-full bg-[#E5A93B]"
+                      />
+                    )}
+                  </button>
+                );
+              })}
             </nav>
 
-            {/* Zone 3: Clock & Primary Action */}
-            <div className="flex items-center gap-3 shrink-0">
-              <div className="hidden lg:block">
-                <LiveClock />
-              </div>
+            {/* Right-end / RTL-end Actions: Clock, Activate CTA, Admin Gear */}
+            <div className="flex items-center gap-2.5 sm:gap-3 shrink-0">
+              <LiveClock className="hidden lg:flex" />
+
               <button
                 type="button"
                 onClick={() => setView('activate')}
-                className="min-h-[40px] px-4 rounded-xl bg-[#E5A93B] hover:bg-[#F0B84D] text-[#090B0E] font-bold text-xs whitespace-nowrap shrink-0 transition-colors"
+                className={`min-h-[38px] sm:min-h-[40px] px-4 sm:px-5 rounded-xl font-bold text-xs sm:text-sm whitespace-nowrap shrink-0 transition-colors ${
+                  isActivated
+                    ? 'bg-[#E5A93B]/15 text-[#F0B84D] border border-[#E5A93B]/35 hover:bg-[#E5A93B]/25'
+                    : isExpired
+                      ? 'bg-rose-500/20 text-rose-300 border border-rose-500/35 hover:bg-rose-500/30'
+                      : 'bg-[#E5A93B] hover:bg-[#F0B84D] text-[#090B0E]'
+                }`}
               >
-                {isActivated ? `چالاکە (${remainingDays}ڕ)` : isExpired ? 'بەسەرچووە' : 'چالاککردن'}
+                {isActivated ? `چالاکە (${remainingDays} ڕ)` : isExpired ? 'بەسەرچووە' : 'چالاککردن'}
               </button>
+
               <button
                 type="button"
                 onClick={() => setView('admin')}
                 aria-label="پانێڵی بەڕێوەبەر"
-                className={`min-w-[40px] min-h-[40px] rounded-xl border flex items-center justify-center shrink-0 transition-colors ${
+                className={`min-w-[38px] min-h-[38px] sm:min-w-[40px] sm:min-h-[40px] rounded-xl border flex items-center justify-center shrink-0 transition-colors ${
                   view === 'admin'
-                    ? 'bg-white/15 border-[#E5A93B] text-[#E5A93B]'
-                    : 'bg-[#111419] border-white/10 text-neutral-300 hover:text-white'
+                    ? 'bg-[#E5A93B]/15 border-[#E5A93B] text-[#E5A93B]'
+                    : 'bg-[#111419] border-white/12 text-neutral-300 hover:text-white hover:border-white/25'
                 }`}
               >
-                <Settings className="w-4 h-4" />
+                <Settings className="w-[18px] h-[18px]" />
               </button>
             </div>
           </div>
         </header>
 
-        {/* Main Viewport */}
-        <main className="flex-1 w-full max-w-[1440px] mx-auto px-4 sm:px-6 py-6 sm:py-8">
-          {/* Mobile clock strip */}
-          <div className="lg:hidden flex items-center justify-between mb-4 pb-3 border-b border-white/5 text-xs">
-            <LiveClock />
-            <span className="font-mono text-neutral-400" dir="ltr">
-              {deviceId}
-            </span>
-          </div>
-
-          {view === 'live' && (
-            <LiveChannelsView
-              channels={orderedChannels}
-              favorites={favorites}
-              isActivated={isActivated}
-              canWatch={canWatch}
-              isExpired={isExpired}
-              remainingDays={remainingDays}
-              onWatchChannel={(ch) => handleWatchChannel(ch, 1)}
-              onWatchMultiView={() => {
-                if (orderedChannels[0]) handleWatchChannel(orderedChannels[0], 4);
-              }}
-              onToggleFavorite={handleToggleFavorite}
-              onGoToReorder={() => setView('reorder')}
-              onGoToActivate={() => setView('activate')}
-              onGoToAdmin={() => setView('admin')}
-            />
-          )}
-
-          {view === 'movies' && (
-            <MediaLibraryView
-              items={mediaItems}
-              filterType="movie"
-              canWatch={canWatch}
-              onWatchMedia={handleWatchMedia}
-            />
-          )}
-
-          {view === 'series' && (
-            <MediaLibraryView
-              items={mediaItems}
-              filterType="series"
-              canWatch={canWatch}
-              onWatchMedia={handleWatchMedia}
-            />
-          )}
-
-          {view === 'reorder' && (
-            <ReorderView
-              channels={orderedChannels}
-              favorites={favorites}
-              isActivated={isActivated}
-              onMoveChannel={handleMoveChannel}
-              onResetOrder={handleResetOrder}
-              onToggleFavorite={handleToggleFavorite}
-              onSaveToCloud={handleSaveOrderToCloud}
-              onGoToActivate={() => setView('activate')}
-            />
-          )}
-
-          {view === 'activate' && (
-            <ActivationView
-              deviceId={deviceId}
-              deviceRecord={deviceRecord}
-              lockReason={lockNotice}
-              onRedeemCode={handleRedeemCode}
-            />
-          )}
-
-          {view === 'admin' && (
-            <AdminView
-              user={user}
-              authReady={authReady}
-              channels={orderedChannels}
-              media={mediaItems}
-              onSignIn={async () => {
-                await signInWithPopup(auth, googleProvider);
-              }}
-              onSignOut={async () => {
-                await signOut(auth);
-              }}
-            />
-          )}
-        </main>
-
-        {/* Quiet Footer */}
-        <footer className="hidden md:block border-t border-white/8 mt-8">
-          <div className="max-w-[1440px] mx-auto px-6 py-5 flex items-center justify-between text-xs text-neutral-400">
-            <div className="flex items-center gap-3">
-              <span className="font-bold text-neutral-200">IBO IPTV 4K</span>
-              <span aria-hidden="true">·</span>
-              <span>پەخشی ڕاستەوخۆ بۆ مۆبایل، Smart TV و کۆمپیوتەر</span>
-            </div>
-            <div className="flex items-center gap-4">
-              <span>
-                پشتگیری و ئیشتراک:{' '}
-                <a
-                  href={`tel:${SUPPORT_PHONE}`}
-                  dir="ltr"
-                  className="font-mono text-[#E5A93B] hover:underline"
-                >
-                  {SUPPORT_PHONE}
-                </a>
+        {/* Main Viewport Canvas */}
+        <div className="flex-1 min-w-0 flex flex-col pb-20 md:pb-0">
+          <main className="flex-1 w-full max-w-[1380px] mx-auto px-4 sm:px-6 lg:px-8 py-4 sm:py-6 lg:py-7">
+            {/* Mobile / Tablet Clock & Device ID Strip (matching reference layout) */}
+            <div className="lg:hidden flex items-center justify-between gap-2 mb-4 pb-3 border-b border-white/8 text-xs">
+              <LiveClock />
+              <span className="font-mono tabular-nums text-neutral-400" dir="ltr">
+                {deviceId}
               </span>
-              <PWAInstallButton variant="primary" />
-              <button
-                type="button"
-                onClick={() => setView('activate')}
-                className="inline-flex items-center gap-1 hover:text-white transition-colors"
-              >
-                <KeyRound className="w-3.5 h-3.5" />
-                چالاککردن
-              </button>
             </div>
-          </div>
-        </footer>
 
-        {/* Mobile Fixed Bottom Tab Bar */}
+            {view === 'live' && (
+              <LiveChannelsView
+                channels={orderedChannels}
+                favorites={favorites}
+                isActivated={isActivated}
+                canWatch={canWatch}
+                isExpired={isExpired}
+                remainingDays={remainingDays}
+                onWatchChannel={(ch) => handleWatchChannel(ch, 1)}
+                onWatchMultiView={() => {
+                  if (orderedChannels[0]) handleWatchChannel(orderedChannels[0], 4);
+                }}
+                onToggleFavorite={handleToggleFavorite}
+                onGoToReorder={() => setView('reorder')}
+                onGoToActivate={() => setView('activate')}
+                onGoToAdmin={() => setView('admin')}
+              />
+            )}
+
+            {view === 'movies' && (
+              <MediaLibraryView
+                items={mediaItems}
+                filterType="movie"
+                canWatch={canWatch}
+                onWatchMedia={handleWatchMedia}
+              />
+            )}
+
+            {view === 'series' && (
+              <MediaLibraryView
+                items={mediaItems}
+                filterType="series"
+                canWatch={canWatch}
+                onWatchMedia={handleWatchMedia}
+              />
+            )}
+
+            {view === 'reorder' && (
+              <ReorderView
+                channels={orderedChannels}
+                favorites={favorites}
+                isActivated={isActivated}
+                onMoveChannel={handleMoveChannel}
+                onResetOrder={handleResetOrder}
+                onToggleFavorite={handleToggleFavorite}
+                onSaveToCloud={handleSaveOrderToCloud}
+                onGoToActivate={() => setView('activate')}
+              />
+            )}
+
+            {view === 'activate' && (
+              <ActivationView
+                deviceId={deviceId}
+                deviceRecord={deviceRecord}
+                lockReason={lockNotice}
+                onRedeemCode={handleRedeemCode}
+              />
+            )}
+
+            {view === 'admin' && (
+              <AdminView
+                user={user}
+                authReady={authReady}
+                channels={orderedChannels}
+                media={mediaItems}
+                onSignIn={async () => {
+                  await signInWithPopup(auth, googleProvider);
+                }}
+                onSignOut={async () => {
+                  await signOut(auth);
+                }}
+              />
+            )}
+          </main>
+
+          {/* Quiet Desktop Footer */}
+          <footer className="hidden md:block border-t border-white/8 mt-auto bg-[#090B0E]">
+            <div className="max-w-[1380px] mx-auto px-6 lg:px-8 py-4 flex items-center justify-between gap-4 text-xs text-neutral-400">
+              <div className="flex items-center gap-3">
+                <KurdistanFlag size="xs" />
+                <span className="font-bold text-neutral-200">
+                  IBO <span className="text-[#E5A93B]">IPTV 4K</span>
+                </span>
+                <span aria-hidden="true">·</span>
+                <span>پەخشی ڕاستەوخۆ بۆ مۆبایل، Smart TV و کۆمپیوتەر</span>
+              </div>
+              <div className="flex items-center gap-4">
+                <PWAInstallButton variant="primary" />
+                <span>
+                  پشتگیری:{' '}
+                  <a
+                    href={`tel:${SUPPORT_PHONE}`}
+                    dir="ltr"
+                    className="font-mono tabular-nums text-[#E5A93B] hover:underline"
+                  >
+                    {SUPPORT_PHONE}
+                  </a>
+                </span>
+                <button
+                  type="button"
+                  onClick={() => setView('activate')}
+                  className="inline-flex items-center gap-1 hover:text-white transition-colors whitespace-nowrap"
+                >
+                  <KeyRound className="w-3.5 h-3.5" />
+                  چالاککردن
+                </button>
+              </div>
+            </div>
+          </footer>
+        </div>
+
+        {/* Mobile Fixed Bottom Tab Bar (62px height, 4 tabs only) */}
         <nav
           aria-label="گەڕانی مۆبایل"
-          className="md:hidden fixed bottom-0 inset-x-0 z-30 bg-[#090B0E]/95 backdrop-blur-md border-t border-white/10 grid grid-cols-4 h-16"
+          className="md:hidden fixed bottom-0 inset-x-0 z-30 bg-[#090B0E]/96 backdrop-blur-md border-t border-white/10 grid grid-cols-4 h-[62px]"
         >
-          {navItems.map((item) => {
+          {primaryNav.map((item) => {
             const Icon = item.icon;
             const active = view === item.key;
             return (
@@ -531,8 +552,8 @@ export default function App() {
                 key={item.key}
                 type="button"
                 onClick={() => setView(item.key)}
-                className={`flex flex-col items-center justify-center gap-1 text-[10px] font-medium transition-colors ${
-                  active ? 'text-[#E5A93B]' : 'text-neutral-400'
+                className={`flex flex-col items-center justify-center gap-1 text-[11px] font-semibold transition-colors ${
+                  active ? 'text-[#E5A93B]' : 'text-neutral-400 hover:text-neutral-200'
                 }`}
               >
                 <Icon className="w-5 h-5" />

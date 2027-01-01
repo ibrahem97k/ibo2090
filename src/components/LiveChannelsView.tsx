@@ -3,8 +3,9 @@ import { useMemo, useState } from 'react';
 import { HERO_BANNER_IMAGE } from '../data/seedData';
 import type { Channel } from '../types';
 import { CHANNEL_CATEGORIES } from '../types';
-import { formatChannelNumber } from '../utils/iptvParser';
+import { formatCategoryLabel, formatChannelNumber } from '../utils/iptvParser';
 import { ChannelLogo } from './ChannelLogo';
+import { KurdistanFlag, KurdistanRibbon } from './KurdistanFlag';
 import { PWAInstallButton } from './PWAInstallButton';
 
 interface LiveChannelsViewProps {
@@ -21,6 +22,8 @@ interface LiveChannelsViewProps {
   onGoToActivate: () => void;
   onGoToAdmin?: () => void;
 }
+
+const INITIAL_VISIBLE_COUNT = 60;
 
 export function LiveChannelsView({
   channels,
@@ -39,199 +42,272 @@ export function LiveChannelsView({
   const [selectedCategory, setSelectedCategory] = useState('هەمووی');
   const [searchQuery, setSearchQuery] = useState('');
   const [showFavoritesOnly, setShowFavoritesOnly] = useState(false);
+  const [visibleLimit, setVisibleLimit] = useState(INITIAL_VISIBLE_COUNT);
 
   const availableCategories = useMemo(() => {
-    const present = new Set(channels.map((c) => c.category));
+    const present = new Set(channels.map((c) => formatCategoryLabel(c.category)));
     return CHANNEL_CATEGORIES.filter((cat) => cat === 'هەمووی' || present.has(cat));
+  }, [channels]);
+
+  const channelIndexMap = useMemo(() => {
+    const map = new Map<string, number>();
+    channels.forEach((c, idx) => map.set(c.id, idx + 1));
+    return map;
   }, [channels]);
 
   const filtered = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
     return channels.filter((ch) => {
       if (showFavoritesOnly && !favorites.includes(ch.id)) return false;
-      if (selectedCategory !== 'هەمووی' && ch.category !== selectedCategory) return false;
+      const catLabel = formatCategoryLabel(ch.category);
+      if (selectedCategory !== 'هەمووی' && catLabel !== selectedCategory) return false;
       if (!q) return true;
       return (
         ch.title.toLowerCase().includes(q) ||
-        ch.category.toLowerCase().includes(q) ||
-        String(ch.channelNumber).includes(q)
+        catLabel.toLowerCase().includes(q) ||
+        String(ch.channelNumber).includes(q) ||
+        String(channelIndexMap.get(ch.id) || '').includes(q)
       );
     });
-  }, [channels, favorites, selectedCategory, searchQuery, showFavoritesOnly]);
+  }, [channels, favorites, selectedCategory, searchQuery, showFavoritesOnly, channelIndexMap]);
+
+  const isFiltering =
+    searchQuery.trim().length > 0 || showFavoritesOnly || selectedCategory !== 'هەمووی';
+  const visibleChannels = isFiltering ? filtered : filtered.slice(0, visibleLimit);
+  const hasMore = !isFiltering && filtered.length > visibleLimit;
 
   const featuredChannel = channels[0] || null;
+  const featuredCategory = featuredChannel ? formatCategoryLabel(featuredChannel.category) : '';
 
   return (
-    <div className="space-y-8">
-      {/* Hero Showcase Banner */}
-      <section className="relative overflow-hidden rounded-2xl border border-white/10 bg-[#111419] min-h-[260px] sm:min-h-[320px] flex items-end">
+    <div className="space-y-8 sm:space-y-10">
+      {/* Full-Bleed Cinema Hero Card matching reference screenshot with Kurdistan Flag */}
+      <section className="relative rounded-2xl sm:rounded-3xl overflow-hidden border border-white/10 bg-[#111419]">
+        <KurdistanRibbon className="relative z-20" />
+
         <img
           src={HERO_BANNER_IMAGE}
-          alt="IBO IPTV 4K Smart TV broadcast cinema"
-          className="absolute inset-0 w-full h-full object-cover object-center opacity-70"
+          alt="IBO IPTV 4K cinema lounge"
+          className="absolute inset-0 w-full h-full object-cover object-center"
         />
         <div
-          className="absolute inset-0 bg-gradient-to-t from-[#090B0E] via-[#090B0E]/65 to-transparent"
+          className="absolute inset-0 bg-gradient-to-t from-[#090B0E]/95 via-[#090B0E]/60 to-[#090B0E]/35"
           aria-hidden="true"
         />
         <div
-          className="absolute inset-0 bg-gradient-to-l from-[#090B0E]/90 via-[#090B0E]/45 to-transparent"
+          className="absolute inset-0 bg-gradient-to-l from-[#090B0E]/95 via-[#090B0E]/80 to-[#090B0E]/20"
           aria-hidden="true"
         />
 
-        <div className="relative z-10 w-full p-6 sm:p-10 flex flex-col lg:flex-row lg:items-end justify-between gap-6">
-          <div className="max-w-2xl space-y-3">
-            <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-neutral-300 font-medium">
-              <span className="text-[#E5A93B] whitespace-nowrap">پەخشی ڕاستەوخۆی 4K</span>
-              <span aria-hidden="true">·</span>
-              <span className="tabular-nums whitespace-nowrap">{channels.length} کەنال بەردەستە</span>
-              <span aria-hidden="true" className="hidden sm:inline">·</span>
-              <span className="whitespace-nowrap">
-                {isActivated
-                  ? `ئامێر چالاکە (${remainingDays} ڕۆژ ماوە)`
-                  : isExpired
-                    ? 'ماوەی چالاککردن تەواو بووە'
-                    : canWatch
-                      ? 'بەڕێوەبەر'
-                      : 'تکایە ئامێرەکەت چالاک بکە'}
-              </span>
+        <div className="relative z-10 p-6 sm:p-10 lg:p-12 flex flex-col justify-between gap-6">
+          <div className="flex flex-col lg:flex-row lg:items-end justify-between gap-6">
+            <div className="max-w-2xl space-y-4 sm:space-y-5">
+              {/* Kurdistan Flag + Clean Kicker Row */}
+              <div className="flex items-center gap-3 flex-wrap">
+                <KurdistanFlag size="md" className="ring-white/30 shadow-md" />
+                <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1 text-xs sm:text-[13px] font-medium text-neutral-300">
+                  <span className="text-[#E5A93B] font-bold whitespace-nowrap">
+                    پەخشی ڕاستەوخۆی 4K
+                  </span>
+                  <span className="inline-flex items-center gap-2 whitespace-nowrap">
+                    <span className="text-neutral-500" aria-hidden="true">
+                      ·
+                    </span>
+                    <span className="tabular-nums">{channels.length} کەنال بەردەستە</span>
+                  </span>
+                  <span className="inline-flex items-center gap-2 whitespace-nowrap">
+                    <span className="hidden sm:inline text-neutral-500" aria-hidden="true">
+                      ·
+                    </span>
+                    <span>
+                      {isActivated
+                        ? `چالاکە (${remainingDays} ڕۆژ ماوە)`
+                        : isExpired
+                          ? 'ماوەی چالاککردن تەواو بووە'
+                          : canWatch
+                            ? 'بەڕێوەبەر'
+                            : 'تکایە ئامێرەکەت چالاک بکە'}
+                    </span>
+                  </span>
+                </div>
+              </div>
+
+              <h1 className="text-3xl sm:text-4xl lg:text-[48px] font-extrabold tracking-tight text-white leading-[1.2] [text-wrap:balance]">
+                هەموو کەنالەکان و سینەمای 4K لە یەک شوێن
+              </h1>
+
+              <p className="text-sm sm:text-base text-neutral-300 max-w-xl leading-relaxed">
+                گونجاو بۆ مۆبایل، Smart TV و کۆمپیوتەر. لە تەلەفزیۆن دوگمەی OK دابگرە بۆ کردنەوەی
+                خشتەی کەنالەکان وەک سەتەلایت.
+              </p>
+
+              {/* Action Buttons matching reference hierarchy */}
+              <div className="pt-1 flex flex-col sm:flex-row sm:flex-wrap items-stretch sm:items-center gap-3">
+                {featuredChannel ? (
+                  <button
+                    type="button"
+                    onClick={() => (canWatch ? onWatchChannel(featuredChannel) : onGoToActivate())}
+                    className="w-full sm:w-auto justify-center min-h-[48px] px-7 rounded-xl bg-[#E5A93B] hover:bg-[#F0B84D] text-[#090B0E] font-extrabold text-sm sm:text-base inline-flex items-center gap-2.5 transition-colors whitespace-nowrap shadow-lg shadow-black/30"
+                  >
+                    {canWatch ? (
+                      <>
+                        <Play className="w-4 h-4 fill-current" />
+                        سەیرکردنی ڕاستەوخۆ
+                      </>
+                    ) : (
+                      <>
+                        <Lock className="w-4 h-4" />
+                        {isExpired ? 'نوێکردنەوەی چالاککردن' : 'چالاککردن بۆ سەیرکردن'}
+                      </>
+                    )}
+                  </button>
+                ) : (
+                  onGoToAdmin && (
+                    <button
+                      type="button"
+                      onClick={onGoToAdmin}
+                      className="w-full sm:w-auto justify-center min-h-[48px] px-7 rounded-xl bg-[#E5A93B] hover:bg-[#F0B84D] text-[#090B0E] font-extrabold text-sm sm:text-base inline-flex items-center gap-2.5 transition-colors whitespace-nowrap"
+                    >
+                      <Plus className="w-4 h-4" />
+                      زیادکردنی کەنالەکان
+                    </button>
+                  )
+                )}
+
+                {featuredChannel && canWatch && channels.length >= 2 && onWatchMultiView && (
+                  <button
+                    type="button"
+                    onClick={onWatchMultiView}
+                    data-testid="launch-4-screen-btn"
+                    className="w-full sm:w-auto justify-center min-h-[48px] px-6 rounded-xl bg-[#171B22]/90 hover:bg-[#222731] border border-white/12 text-white font-bold text-sm inline-flex items-center gap-2 transition-colors whitespace-nowrap"
+                  >
+                    <LayoutGrid className="w-4 h-4 text-[#E5A93B]" />
+                    ٤ شاشە بەیەکەوە
+                  </button>
+                )}
+
+                {!isActivated && (
+                  <button
+                    type="button"
+                    onClick={onGoToActivate}
+                    className="w-full sm:w-auto justify-center min-h-[48px] px-6 rounded-xl bg-[#171B22]/90 hover:bg-[#222731] border border-white/12 text-white font-bold text-sm inline-flex items-center justify-center transition-colors whitespace-nowrap"
+                  >
+                    چالاککردنی ئامێر
+                  </button>
+                )}
+
+                <div className="[&_button]:w-full [&_button]:justify-center sm:[&_button]:w-auto [&_button]:min-h-[48px] [&_button]:px-6 [&_button]:bg-[#111419]/85 [&_button]:border-white/15">
+                  <PWAInstallButton variant="primary" />
+                </div>
+              </div>
             </div>
-            <h1 className="text-3xl sm:text-4xl lg:text-5xl font-extrabold tracking-tight text-white leading-[1.15] [text-wrap:balance]">
-              هەموو کەنالەکان و سینەمای 4K لە یەک شوێن
-            </h1>
-            <p className="text-sm sm:text-base text-neutral-300 max-w-xl leading-relaxed">
-              گونجاو بۆ مۆبایل، Smart TV و کۆمپیوتەر. کەنال بگۆڕە بێ ئەوەی لە پەخش دەرچیت و تا ٤
-              کەنال بەیەکەوە لەسەر یەک شاشە سەیر بکە.
-            </p>
-          </div>
 
-          <div className="flex flex-wrap items-center gap-3 shrink-0">
-            {featuredChannel ? (
+            {/* Desktop Featured Channel Quick Card inside Hero */}
+            {featuredChannel && (
               <button
                 type="button"
                 onClick={() => (canWatch ? onWatchChannel(featuredChannel) : onGoToActivate())}
-                className="min-h-[46px] px-6 rounded-xl bg-[#E5A93B] hover:bg-[#F0B84D] text-[#090B0E] font-bold text-sm inline-flex items-center gap-2 transition-colors whitespace-nowrap"
+                className="hidden lg:flex items-center justify-between gap-4 p-4 rounded-2xl bg-[#111419]/85 backdrop-blur-md border border-white/12 hover:border-[#E5A93B]/60 transition-colors min-w-[290px] max-w-[340px] text-right shrink-0"
               >
-                {canWatch ? (
-                  <>
-                    <Play className="w-4 h-4 fill-current" />
-                    سەیرکردنی ڕاستەوخۆ
-                  </>
-                ) : (
-                  <>
-                    <Lock className="w-4 h-4" />
-                    {isExpired ? 'نوێکردنەوەی چالاککردن' : 'چالاککردن بۆ سەیرکردن'}
-                  </>
-                )}
-              </button>
-            ) : (
-              onGoToAdmin && (
-                <button
-                  type="button"
-                  onClick={onGoToAdmin}
-                  className="min-h-[46px] px-6 rounded-xl bg-[#E5A93B] hover:bg-[#F0B84D] text-[#090B0E] font-bold text-sm inline-flex items-center gap-2 transition-colors whitespace-nowrap"
-                >
-                  <Plus className="w-4 h-4" />
-                  زیادکردنی کەنالەکان
-                </button>
-              )
-            )}
-            {featuredChannel && canWatch && channels.length >= 2 && onWatchMultiView && (
-              <button
-                type="button"
-                onClick={onWatchMultiView}
-                data-testid="launch-4-screen-btn"
-                className="min-h-[46px] px-5 rounded-xl bg-white/10 hover:bg-white/15 border border-white/15 text-white font-semibold text-sm inline-flex items-center gap-2 transition-colors whitespace-nowrap"
-              >
-                <LayoutGrid className="w-4 h-4 text-[#E5A93B]" />
-                ٤ شاشە بەیەکەوە
+                <div className="flex items-center gap-3.5 min-w-0">
+                  <ChannelLogo
+                    title={featuredChannel.title}
+                    logoUrl={featuredChannel.logoUrl}
+                    category={featuredCategory}
+                    size="md"
+                  />
+                  <div className="min-w-0 space-y-0.5">
+                    <div className="text-[11px] text-[#E5A93B] font-semibold">
+                      کەنالی پێشنیارکراو ·{' '}
+                      <span className="font-mono">{featuredChannel.quality}</span>
+                    </div>
+                    <div className="text-sm font-bold text-white truncate">
+                      {featuredChannel.title}
+                    </div>
+                    <div className="text-xs text-neutral-400 truncate">{featuredCategory}</div>
+                  </div>
+                </div>
+                <span className="w-10 h-10 rounded-xl bg-[#E5A93B] text-[#090B0E] flex items-center justify-center shrink-0">
+                  {canWatch ? <Play className="w-4 h-4 fill-current" /> : <Lock className="w-4 h-4" />}
+                </span>
               </button>
             )}
-            {!isActivated && canWatch && (
-              <button
-                type="button"
-                onClick={onGoToActivate}
-                className="min-h-[46px] px-5 rounded-xl bg-white/10 hover:bg-white/15 border border-white/15 text-white font-semibold text-sm transition-colors whitespace-nowrap"
-              >
-                چالاککردنی ئامێر
-              </button>
-            )}
-            <PWAInstallButton variant="primary" />
           </div>
         </div>
       </section>
 
-      {/* Toolbar: Search, Filter Tabs, Reorder Action */}
+      {/* Toolbar: Search, Favorites, Reorder & Category Tabs */}
       {channels.length > 0 && (
         <section className="space-y-4">
-        <div className="flex flex-col md:flex-row md:items-center justify-between gap-3">
-          <div className="relative flex-1 max-w-md">
-            <Search className="w-4 h-4 text-neutral-400 absolute right-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
-            <input
-              type="search"
-              value={searchQuery}
-              onChange={(e) => setSearchQuery(e.target.value)}
-              placeholder="گەڕان بەدوای ناو یان ژمارەی کەنال..."
-              aria-label="گەڕان بەدوای کەنال"
-              className="w-full min-h-[44px] pr-10 pl-4 rounded-xl bg-[#111419] border border-white/10 text-sm text-white placeholder:text-neutral-500 focus:border-[#E5A93B] focus:outline-none transition-colors"
-            />
+          <div className="flex flex-col md:flex-row md:items-center justify-between gap-3">
+            <div className="relative flex-1 max-w-lg">
+              <Search className="w-4 h-4 text-neutral-400 absolute right-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+              <input
+                type="search"
+                value={searchQuery}
+                onChange={(e) => setSearchQuery(e.target.value)}
+                placeholder="گەڕان بەدوای ناو یان ژمارەی کەنال..."
+                aria-label="گەڕان بەدوای کەنال"
+                className="w-full min-h-[44px] pr-10 pl-4 rounded-xl bg-[#111419] border border-white/10 text-sm text-white placeholder:text-neutral-500 focus:border-[#E5A93B] focus:outline-none transition-colors"
+              />
+            </div>
+
+            <div className="flex items-center gap-2 shrink-0 flex-wrap">
+              <button
+                type="button"
+                onClick={() => setShowFavoritesOnly((prev) => !prev)}
+                className={`min-h-[44px] px-4 rounded-xl border text-xs sm:text-sm font-semibold inline-flex items-center gap-2 transition-colors whitespace-nowrap ${
+                  showFavoritesOnly
+                    ? 'bg-[#E5A93B]/15 border-[#E5A93B] text-[#F0B84D]'
+                    : 'bg-[#111419] border-white/10 text-neutral-300 hover:text-white'
+                }`}
+              >
+                <Star className="w-4 h-4" fill={showFavoritesOnly ? 'currentColor' : 'none'} />
+                دڵخوازەکان ({favorites.length})
+              </button>
+              <button
+                type="button"
+                onClick={onGoToReorder}
+                className="min-h-[44px] px-4 rounded-xl bg-[#111419] border border-white/10 hover:border-white/25 text-neutral-200 text-xs sm:text-sm font-semibold inline-flex items-center gap-2 transition-colors whitespace-nowrap"
+              >
+                <ArrowUpDown className="w-4 h-4 text-[#E5A93B]" />
+                ڕێکخستنی کەنالەکان
+              </button>
+            </div>
           </div>
 
-          <div className="flex items-center gap-2 shrink-0">
-            <button
-              type="button"
-              onClick={() => setShowFavoritesOnly((prev) => !prev)}
-              className={`min-h-[44px] px-4 rounded-xl border text-xs sm:text-sm font-medium inline-flex items-center gap-2 transition-colors whitespace-nowrap ${
-                showFavoritesOnly
-                  ? 'bg-[#E5A93B]/15 border-[#E5A93B] text-[#F2BE54]'
-                  : 'bg-[#111419] border-white/10 text-neutral-300 hover:text-white'
-              }`}
+          {availableCategories.length > 1 && (
+            <div
+              className="flex items-center gap-1.5 overflow-x-auto pb-1"
+              role="tablist"
+              aria-label="جۆری کەنالەکان"
             >
-              <Star className="w-4 h-4" fill={showFavoritesOnly ? 'currentColor' : 'none'} />
-              دڵخوازەکان ({favorites.length})
-            </button>
-            <button
-              type="button"
-              onClick={onGoToReorder}
-              className="min-h-[44px] px-4 rounded-xl bg-[#111419] border border-white/10 hover:border-white/25 text-neutral-200 text-xs sm:text-sm font-medium inline-flex items-center gap-2 transition-colors whitespace-nowrap"
-            >
-              <ArrowUpDown className="w-4 h-4 text-[#E5A93B]" />
-              ڕێکخستنی کەنالەکان
-            </button>
-          </div>
-        </div>
-
-        {/* Category Filter Buttons */}
-        <div
-          className="flex items-center gap-2 overflow-x-auto pb-1"
-          role="tablist"
-          aria-label="جۆری کەنالەکان"
-        >
-          {availableCategories.map((cat) => (
-            <button
-              key={cat}
-              type="button"
-              role="tab"
-              aria-selected={selectedCategory === cat}
-              onClick={() => setSelectedCategory(cat)}
-              className={`min-h-[40px] px-4 rounded-lg text-xs sm:text-sm font-medium whitespace-nowrap shrink-0 transition-colors ${
-                selectedCategory === cat
-                  ? 'bg-[#E5A93B] text-[#090B0E] font-bold'
-                  : 'bg-[#111419] text-neutral-300 hover:bg-[#171B22] hover:text-white border border-white/5'
-              }`}
-            >
-              {cat}
-            </button>
-          ))}
-        </div>
+              {availableCategories.map((cat) => (
+                <button
+                  key={cat}
+                  type="button"
+                  role="tab"
+                  aria-selected={selectedCategory === cat}
+                  onClick={() => setSelectedCategory(cat)}
+                  className={`min-h-[40px] px-4 rounded-xl text-xs sm:text-sm font-semibold whitespace-nowrap shrink-0 transition-colors ${
+                    selectedCategory === cat
+                      ? 'bg-[#E5A93B] text-[#090B0E]'
+                      : 'bg-[#111419] text-neutral-300 hover:bg-[#171B22] hover:text-white border border-white/8'
+                  }`}
+                >
+                  {cat}
+                </button>
+              ))}
+            </div>
+          )}
         </section>
       )}
 
-      {/* Channels Grid */}
+      {/* Channel Directory */}
       {channels.length === 0 ? (
         <div
           data-testid="empty-channels-state"
-          className="bg-[#111419] border border-white/10 rounded-2xl p-10 sm:p-14 text-center space-y-4"
+          className="bg-[#111419] border border-white/10 rounded-3xl p-10 sm:p-14 text-center space-y-4"
         >
           <div className="w-14 h-14 rounded-2xl bg-[#E5A93B]/15 text-[#E5A93B] mx-auto flex items-center justify-center">
             <Tv className="w-7 h-7" />
@@ -239,8 +315,8 @@ export function LiveChannelsView({
           <div className="space-y-1.5 max-w-md mx-auto">
             <h2 className="text-lg font-bold text-white">هیچ کەنالێک زیاد نەکراوە</h2>
             <p className="text-sm text-neutral-400 leading-relaxed">
-              کەنالە نمونەییەکان سڕاونەتەوە. ئێستا دەتوانیت لە پانێڵی بەڕێوەبەر کەنالەکانی خۆت بە
-              Xtream یان Forever یان M3U یان بە دەست زیاد بکەیت.
+              ئێستا دەتوانیت لە پانێڵی بەڕێوەبەر کەنالەکانی خۆت بە Xtream یان Forever یان M3U یان
+              بە دەست زیاد بکەیت.
             </p>
           </div>
           {onGoToAdmin && (
@@ -255,75 +331,96 @@ export function LiveChannelsView({
           )}
         </div>
       ) : filtered.length === 0 ? (
-        <div className="bg-[#111419] border border-white/10 rounded-2xl p-10 text-center space-y-2">
+        <div className="bg-[#111419] border border-white/10 rounded-3xl p-10 text-center space-y-2">
           <p className="text-base font-semibold text-white">هیچ کەنالێک نەدۆزرایەوە</p>
           <p className="text-sm text-neutral-400">
             وشەی گەڕانەکەت یان بەشە هەڵبژێردراوەکە بگۆڕە، یان کەنالی نوێ لە پانێڵی بەڕێوەبەر زیاد بکە.
           </p>
         </div>
       ) : (
-        <section
-          aria-label="لیستی کەنالەکان"
-          className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-3.5"
-        >
-          {filtered.map((ch) => {
-            const globalIndex = channels.findIndex((item) => item.id === ch.id);
-            const isFav = favorites.includes(ch.id);
-            return (
-              <div
-                key={ch.id}
-                className="group relative flex items-center gap-3.5 p-3.5 rounded-xl bg-[#111419] border border-white/8 hover:border-[#E5A93B]/60 hover:bg-[#171B22] transition-colors"
-              >
-                <button
-                  type="button"
-                  onClick={() => onWatchChannel(ch)}
-                  className="flex items-center gap-3.5 flex-1 min-w-0 text-right focus:outline-none"
-                  aria-label={`کردنەوەی کەنالی ${ch.title}`}
-                >
-                  <ChannelLogo
-                    title={ch.title}
-                    logoUrl={ch.logoUrl}
-                    category={ch.category}
-                    size="md"
-                  />
-                  <div className="flex-1 min-w-0 space-y-1">
-                    <div className="text-xs text-neutral-400 flex items-center gap-1.5 font-mono tabular-nums">
-                      <span className="text-[#E5A93B] font-semibold">
-                        {formatChannelNumber(globalIndex + 1)}
-                      </span>
-                      <span aria-hidden="true">·</span>
-                      <span>{ch.quality}</span>
-                      {!canWatch && (
-                        <>
-                          <span aria-hidden="true">·</span>
-                          <Lock className="w-3 h-3 text-[#E5A93B]" aria-label="قوفڵکراوە" />
-                        </>
-                      )}
-                    </div>
-                    <h3 className="text-sm font-bold text-white truncate group-hover:text-[#F2BE54] transition-colors">
-                      {ch.title}
-                    </h3>
-                    <div className="text-xs text-neutral-400 truncate">{ch.category}</div>
-                  </div>
-                </button>
+        <section aria-label="لیستی کەنالەکان" className="space-y-5">
+          <div className="flex items-center justify-between border-b border-white/8 pb-3">
+            <h2 className="text-base font-bold text-neutral-100">لیستی کەنالەکان</h2>
+            <span className="text-xs font-mono tabular-nums text-neutral-400">
+              {visibleChannels.length} / {filtered.length}
+            </span>
+          </div>
 
-                <div className="flex flex-col items-center gap-1 shrink-0">
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 2xl:grid-cols-4 gap-3">
+            {visibleChannels.map((ch) => {
+              const globalNum = channelIndexMap.get(ch.id) ?? 1;
+              const catLabel = formatCategoryLabel(ch.category);
+              const isFav = favorites.includes(ch.id);
+              return (
+                <div
+                  key={ch.id}
+                  className="group relative flex items-center gap-3.5 p-3.5 rounded-2xl bg-[#111419] border border-white/8 hover:border-[#E5A93B]/60 hover:bg-[#171B22] transition-colors"
+                >
+                  <button
+                    type="button"
+                    onClick={() => onWatchChannel(ch)}
+                    className="flex items-center gap-3.5 flex-1 min-w-0 text-right focus:outline-none"
+                    aria-label={`کردنەوەی کەنالی ${ch.title}`}
+                  >
+                    <ChannelLogo
+                      title={ch.title}
+                      logoUrl={ch.logoUrl}
+                      category={catLabel}
+                      size="md"
+                    />
+                    <div className="flex-1 min-w-0 space-y-1">
+                      <div className="text-xs text-neutral-400 flex items-center gap-1.5 font-mono tabular-nums">
+                        <span className="text-[#E5A93B] font-semibold">
+                          {formatChannelNumber(globalNum)}
+                        </span>
+                        <span aria-hidden="true">·</span>
+                        <span>{ch.quality}</span>
+                        {!canWatch && (
+                          <>
+                            <span aria-hidden="true">·</span>
+                            <Lock className="w-3 h-3 text-[#E5A93B]" aria-label="قوفڵکراوە" />
+                          </>
+                        )}
+                      </div>
+                      <h3 className="text-sm font-bold text-neutral-100 truncate group-hover:text-[#F0B84D] transition-colors">
+                        {ch.title}
+                      </h3>
+                      <div className="text-xs text-neutral-400 truncate">{catLabel}</div>
+                    </div>
+                  </button>
+
                   <button
                     type="button"
                     onClick={() => onToggleFavorite(ch.id)}
-                    aria-label={isFav ? `لابردنی ${ch.title} لە دڵخوازەکان` : `زیادکردنی ${ch.title} بۆ دڵخوازەکان`}
-                    className={`min-w-[36px] min-h-[36px] rounded-lg flex items-center justify-center transition-colors ${
+                    aria-label={
                       isFav
-                        ? 'text-[#E5A93B] bg-[#E5A93B]/10'
+                        ? `لابردنی ${ch.title} لە دڵخوازەکان`
+                        : `زیادکردنی ${ch.title} بۆ دڵخوازەکان`
+                    }
+                    className={`min-w-[40px] min-h-[40px] rounded-xl flex items-center justify-center transition-colors shrink-0 ${
+                      isFav
+                        ? 'text-[#E5A93B] bg-[#E5A93B]/12'
                         : 'text-neutral-500 hover:text-neutral-200 hover:bg-white/5'
                     }`}
                   >
                     <Star className="w-4 h-4" fill={isFav ? 'currentColor' : 'none'} />
                   </button>
                 </div>
-              </div>
-            );
-          })}
+              );
+            })}
+          </div>
+
+          {hasMore && (
+            <div className="pt-2 flex justify-center">
+              <button
+                type="button"
+                onClick={() => setVisibleLimit((n) => n + 120)}
+                className="min-h-[44px] px-6 rounded-xl bg-[#111419] hover:bg-[#171B22] border border-white/12 text-neutral-100 text-sm font-semibold transition-colors whitespace-nowrap"
+              >
+                پیشاندانی زیاتر ({filtered.length - visibleLimit} کەنالی ماوە)
+              </button>
+            </div>
+          )}
         </section>
       )}
     </div>

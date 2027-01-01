@@ -10,13 +10,17 @@
     </linearGradient>
   </defs>
   <rect width="512" height="512" rx="108" fill="url(#bg)" />
-  <rect x="28" y="28" width="456" height="456" rx="88" fill="none" stroke="rgba(229,169,59,0.28)" stroke-width="4" />
+  <rect x="28" y="28" width="456" height="456" rx="88" fill="none" stroke="rgba(229,169,59,0.32)" stroke-width="4" />
+  <!-- Top subtle Kurdistan flag accent bar -->
+  <g>
+    <rect x="136" y="74" width="80" height="16" fill="#ED2024" rx="4" />
+    <rect x="216" y="74" width="80" height="16" fill="#FFFFFF" />
+    <rect x="296" y="74" width="80" height="16" fill="#278E43" rx="4" />
+    <circle cx="256" cy="82" r="8" fill="#FEBD11" />
+  </g>
   <!-- Sleek broadcast screen frame -->
   <rect x="96" y="138" width="320" height="202" rx="28" fill="#0D1016" stroke="url(#gold)" stroke-width="14" />
-  <!-- Play triangle -->
   <path d="M232 198 L232 280 L300 239 Z" fill="url(#gold)" />
-  <!-- Minimal TV stand bar -->
   <rect x="196" y="366" width="120" height="14" rx="7" fill="url(#gold)" />
-  <!-- Subtle IBO wordmark -->
   <text x="256" y="438" text-anchor="middle" font-family="system-ui, -apple-system, sans-serif" font-weight="800" font-size="46" letter-spacing="6" fill="#F4F5F7">IBO <tspan fill="#E5A93B">4K</tspan></text>
 </svg>

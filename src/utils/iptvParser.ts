@@ -280,6 +280,14 @@ export function formatChannelNumber(num: number): string {
   return String(Math.max(1, num)).padStart(3, '0');
 }
 
+export function formatCategoryLabel(raw?: string): string {
+  const clean = (raw || '').trim();
+  if (!clean || /^\d+$/.test(clean)) {
+    return 'پەخشی ڕاستەوخۆ';
+  }
+  return clean;
+}
+
 export function getInitials(title: string): string {
   const cleaned = title.replace(/[^\p{L}\p{N}\s]/gu, '').trim();
   const words = cleaned.split(/\s+/).filter(Boolean);

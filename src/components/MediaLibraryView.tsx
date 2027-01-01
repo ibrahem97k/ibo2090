@@ -43,6 +43,9 @@ export function MediaLibraryView({
     });
   }, [scopedItems, selectedCategory, searchQuery]);
 
+  const showSpotlight = Boolean(filtered[0] && !searchQuery.trim() && selectedCategory === 'هەمووی');
+  const spotlight = showSpotlight ? filtered[0] : null;
+  const gridItems = showSpotlight ? filtered.slice(1) : filtered;
   const heading = filterType === 'movie' ? 'فیلم و ڤیدیۆی فول کوالێتی 4K' : 'دراما و زنجیرە هەڵبژێردراوەکان';
   const subtitle =
     filterType === 'movie'
@@ -51,9 +54,9 @@ export function MediaLibraryView({
 
   return (
     <div className="space-y-8">
-      <div className="flex flex-col md:flex-row md:items-end justify-between gap-4 border-b border-white/10 pb-6">
+      <div className="flex flex-col md:flex-row md:items-end justify-between gap-4 border-b border-white/8 pb-6">
         <div className="space-y-1.5">
-          <h1 className="text-2xl sm:text-3xl font-extrabold text-white tracking-tight">
+          <h1 className="text-2xl sm:text-3xl font-extrabold text-white tracking-tight [text-wrap:balance]">
             {heading}
           </h1>
           <p className="text-sm text-neutral-400">{subtitle}</p>
@@ -74,16 +77,16 @@ export function MediaLibraryView({
 
       {/* Category tabs */}
       {categories.length > 1 && (
-        <div className="flex items-center gap-2 overflow-x-auto pb-1">
+        <div className="flex items-center gap-1.5 overflow-x-auto pb-1">
           {categories.map((cat) => (
             <button
               key={cat}
               type="button"
               onClick={() => setSelectedCategory(cat)}
-              className={`min-h-[40px] px-4 rounded-lg text-xs sm:text-sm font-medium whitespace-nowrap shrink-0 transition-colors ${
+              className={`min-h-[40px] px-4 rounded-xl text-xs sm:text-sm font-semibold whitespace-nowrap shrink-0 transition-colors ${
                 selectedCategory === cat
-                  ? 'bg-[#E5A93B] text-[#090B0E] font-bold'
-                  : 'bg-[#111419] text-neutral-300 hover:bg-[#171B22] hover:text-white border border-white/5'
+                  ? 'bg-[#E5A93B] text-[#090B0E]'
+                  : 'bg-[#111419] text-neutral-300 hover:bg-[#171B22] hover:text-white border border-white/6'
               }`}
             >
               {cat}
@@ -92,21 +95,88 @@ export function MediaLibraryView({
         </div>
       )}
 
+      {/* Editorial Featured Cinema Spotlight */}
+      {spotlight && !searchQuery.trim() && (
+        <section className="relative overflow-hidden rounded-3xl bg-[#111419] border border-white/10 grid grid-cols-1 md:grid-cols-[1.2fr_0.8fr] items-stretch">
+          <div className="p-6 sm:p-8 flex flex-col justify-between gap-5">
+            <div className="space-y-2.5">
+              <div className="flex items-center gap-2 text-xs text-neutral-400">
+                <span className="text-[#E5A93B] font-semibold">هەڵبژاردەی سەرەکی</span>
+                <span aria-hidden="true">·</span>
+                <span>{spotlight.category}</span>
+                <span aria-hidden="true">·</span>
+                <span className="font-mono tabular-nums">{spotlight.year}</span>
+                <span aria-hidden="true">·</span>
+                <span className="font-mono">{spotlight.quality}</span>
+              </div>
+              <h2 className="text-2xl sm:text-3xl font-extrabold text-white [text-wrap:balance]">
+                {spotlight.title}
+              </h2>
+              {spotlight.description && (
+                <p className="text-sm text-neutral-300 leading-relaxed max-w-xl">
+                  {spotlight.description}
+                </p>
+              )}
+            </div>
+
+            <div className="flex flex-wrap items-center gap-3">
+              <button
+                type="button"
+                onClick={() => {
+                  if (spotlight.type === 'series' && spotlight.episodes.length > 0) {
+                    setDetailItem(spotlight);
+                  } else {
+                    onWatchMedia(spotlight);
+                  }
+                }}
+                className="min-h-[46px] px-6 rounded-xl bg-[#E5A93B] hover:bg-[#F0B84D] text-[#090B0E] font-bold text-sm inline-flex items-center gap-2 transition-colors whitespace-nowrap"
+              >
+                {canWatch ? <Play className="w-4 h-4 fill-current" /> : <Lock className="w-4 h-4" />}
+                {spotlight.type === 'series' ? 'بینینی ئەڵقەکان' : 'سەیرکردنی ئێستا'}
+              </button>
+              <span className="text-xs font-mono tabular-nums text-neutral-400">
+                نمرە: <span className="text-[#E5A93B] font-semibold">{spotlight.rating}</span>
+                {spotlight.duration ? ` · ${spotlight.duration}` : ''}
+              </span>
+            </div>
+          </div>
+
+          <div className="relative h-60 sm:h-72 md:h-auto md:min-h-[280px] bg-[#0B0E13]">
+            {spotlight.posterUrl && (
+              <img
+                src={spotlight.backdropUrl || spotlight.posterUrl}
+                alt={spotlight.title}
+                referrerPolicy="no-referrer"
+                className="w-full h-full object-cover object-center md:absolute md:inset-0"
+              />
+            )}
+            <div
+              className="hidden md:block absolute inset-0 bg-gradient-to-l from-transparent via-transparent to-[#111419]"
+              aria-hidden="true"
+            />
+          </div>
+        </section>
+      )}
+
       {filtered.length === 0 ? (
-        <div className="bg-[#111419] border border-white/10 rounded-2xl p-12 text-center space-y-2">
+        <div className="bg-[#111419] border border-white/10 rounded-3xl p-12 text-center space-y-2">
           <Film className="w-8 h-8 text-neutral-500 mx-auto" />
           <p className="text-base font-semibold text-white">هیچ ناوەڕۆکێک لەم بەشەدا نییە</p>
           <p className="text-sm text-neutral-400">
             دەتوانیت فیلم و درامای نوێ بە کوالێتی 4K لە پانێڵی بەڕێوەبەر زیاد بکەیت.
           </p>
         </div>
-      ) : (
+      ) : gridItems.length > 0 ? (
         <div
           className={`grid grid-cols-1 sm:grid-cols-2 gap-5 ${
-            filtered.length <= 3 ? 'lg:grid-cols-3' : 'lg:grid-cols-3 xl:grid-cols-4'
+            gridItems.length === 2
+              ? 'lg:grid-cols-2'
+              : gridItems.length <= 3
+                ? 'lg:grid-cols-3'
+                : 'lg:grid-cols-3 xl:grid-cols-4'
           }`}
         >
-          {filtered.map((item) => (
+          {gridItems.map((item) => (
             <button
               key={item.id}
               type="button"
@@ -117,9 +187,9 @@ export function MediaLibraryView({
                   onWatchMedia(item);
                 }
               }}
-              className="group text-right rounded-2xl overflow-hidden bg-[#111419] border border-white/8 hover:border-[#E5A93B]/60 transition-colors flex flex-col"
+              className="group text-right rounded-2xl overflow-hidden bg-[#111419] border border-white/8 hover:border-[#E5A93B]/55 transition-colors flex flex-col"
             >
-              <div className="relative aspect-[3/4] w-full overflow-hidden bg-gradient-to-br from-[#1C2029] to-[#0D1016]">
+              <div className="relative aspect-[3/4] w-full overflow-hidden bg-gradient-to-br from-[#171B22] to-[#0B0E13]">
                 {item.posterUrl ? (
                   <img
                     src={item.posterUrl}
@@ -138,7 +208,9 @@ export function MediaLibraryView({
                 />
                 <div className="absolute bottom-3 right-3 left-3 flex items-center justify-between text-xs text-neutral-200 font-mono tabular-nums">
                   <span className="inline-flex items-center gap-1.5">
-                    {!canWatch && <Lock className="w-3.5 h-3.5 text-[#E5A93B]" aria-label="قوفڵکراوە" />}
+                    {!canWatch && (
+                      <Lock className="w-3.5 h-3.5 text-[#E5A93B]" aria-label="قوفڵکراوە" />
+                    )}
                     {item.quality}
                   </span>
                   <span>{item.year}</span>
@@ -146,7 +218,7 @@ export function MediaLibraryView({
               </div>
 
               <div className="p-4 space-y-1.5 flex-1 flex flex-col">
-                <h2 className="text-base font-bold text-white group-hover:text-[#F2BE54] transition-colors truncate">
+                <h2 className="text-base font-bold text-white group-hover:text-[#F0B84D] transition-colors truncate">
                   {item.title}
                 </h2>
                 <div className="text-xs text-neutral-400 flex items-center gap-1.5">
@@ -158,7 +230,7 @@ export function MediaLibraryView({
                     </>
                   )}
                   <span aria-hidden="true">·</span>
-                  <span className="font-mono text-[#E5A93B]">★ {item.rating}</span>
+                  <span className="font-mono text-[#E5A93B] tabular-nums">{item.rating}</span>
                 </div>
                 {item.description && (
                   <p className="text-xs text-neutral-400 line-clamp-2 pt-1 leading-relaxed">
@@ -169,7 +241,7 @@ export function MediaLibraryView({
             </button>
           ))}
         </div>
-      )}
+      ) : null}
 
       {/* Episode Picker Modal for Drama Series */}
       {detailItem && (
@@ -179,7 +251,7 @@ export function MediaLibraryView({
           aria-label={`ئەڵقەکانی ${detailItem.title}`}
           className="fixed inset-0 z-50 bg-black/80 backdrop-blur-sm flex items-center justify-center p-4"
         >
-          <div className="max-w-xl w-full bg-[#111419] border border-white/15 rounded-2xl overflow-hidden shadow-2xl max-h-[85vh] flex flex-col">
+          <div className="max-w-xl w-full bg-[#111419] border border-white/12 rounded-3xl overflow-hidden shadow-2xl max-h-[85vh] flex flex-col">
             <div className="p-5 border-b border-white/10 flex items-start justify-between gap-4">
               <div className="space-y-1">
                 <div className="text-xs text-[#E5A93B] font-medium">
@@ -203,7 +275,7 @@ export function MediaLibraryView({
               </button>
             </div>
 
-            <div className="p-4 overflow-y-auto divide-y divide-white/5 flex-1">
+            <div className="p-4 overflow-y-auto divide-y divide-neutral-200/6 flex-1">
               {detailItem.episodes.map((ep) => (
                 <button
                   key={ep.number}

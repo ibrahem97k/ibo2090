@@ -200,7 +200,7 @@ export async function importChannelBatch(
   startingNumber: number
 ): Promise<number> {
   const batch = writeBatch(db);
-  const subset = drafts.slice(0, 200);
+  const subset = drafts.slice(0, 300);
   subset.forEach((d, idx) => {
     const id = `imp-${Date.now()}-${idx}`;
     const ref = doc(db, 'channels', id);

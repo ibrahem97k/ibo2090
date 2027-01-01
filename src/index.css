@@ -9,15 +9,20 @@
     --bg-canvas: #090B0E;
     --bg-surface: #111419;
     --bg-elevated: #171B22;
+    --bg-hover: #1E232C;
     --border-hairline: rgba(255, 255, 255, 0.08);
-    --accent-gold: #E5A93B;
-    --accent-gold-hover: #F0B84D;
+    --border-strong: rgba(255, 255, 255, 0.14);
+    --text-primary: #F4F5F7;
+    --text-muted: #A3A3A3;
+    --accent: #E5A93B;
+    --accent-hover: #F0B84D;
+    --accent-ink: #090B0E;
   }
 
   html {
     font-family: var(--font-sans);
     background-color: var(--bg-canvas);
-    color: #F4F5F7;
+    color: var(--text-primary);
     color-scheme: dark;
   }
 
@@ -26,6 +31,7 @@
     min-height: 100vh;
     background-color: var(--bg-canvas);
     overflow-x: hidden;
+    -webkit-font-smoothing: antialiased;
   }
 
   /* Crisp Smart TV remote focus ring */
@@ -68,5 +74,14 @@
 }
 
 .tv-osd-scroll::-webkit-scrollbar-thumb {
-  background: rgba(229, 169, 59, 0.4);
+  background: rgba(229, 169, 59, 0.42);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    transition-duration: 0.01ms !important;
+  }
 }

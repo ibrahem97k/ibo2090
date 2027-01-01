@@ -10,17 +10,17 @@ interface ChannelLogoProps {
 }
 
 const CATEGORY_GRADIENTS: Record<string, string> = {
-  کوردستان: 'from-[#232018] via-[#1B1915] to-[#111318] text-[#F2BE54]',
-  وەرزش: 'from-[#16231D] via-[#121B17] to-[#101318] text-[#5EE29E]',
-  'فیلم و سینەما': 'from-[#241B19] via-[#1B1514] to-[#111318] text-[#F0A07B]',
-  'دراما و کەیف': 'from-[#201A24] via-[#18141D] to-[#111318] text-[#C8A6F2]',
-  هەواڵ: 'from-[#171F28] via-[#131921] to-[#101318] text-[#7FB8F2]',
-  بەڵگەنامەیی: 'from-[#23201A] via-[#1A1814] to-[#101318] text-[#DFC48A]',
-  مناڵان: 'from-[#251E16] via-[#1B1712] to-[#101318] text-[#F6BC6A]',
+  کوردستان: 'from-[#2A2010] via-[#1B1610] to-[#111419] text-[#F0B84D]',
+  وەرزش: 'from-[#13261B] via-[#101C17] to-[#111419] text-[#6EE7B7]',
+  'فیلم و سینەما': 'from-[#261A16] via-[#1A1413] to-[#111419] text-[#FDBA74]',
+  'دراما و کەیف': 'from-[#261B21] via-[#1A1419] to-[#111419] text-[#F0ABFC]',
+  هەواڵ: 'from-[#1A1F26] via-[#14171D] to-[#111419] text-[#E5E7EB]',
+  بەڵگەنامەیی: 'from-[#202218] via-[#171913] to-[#111419] text-[#FDE68A]',
+  مناڵان: 'from-[#282012] via-[#1B1710] to-[#111419] text-[#FDE68A]',
 };
 
 const SIZE_MAP = {
-  sm: 'w-10 h-10 text-xs rounded-lg',
+  sm: 'w-10 h-10 text-xs rounded-xl',
   md: 'w-12 h-12 text-sm rounded-xl',
   lg: 'w-16 h-16 text-base rounded-2xl',
 };
@@ -34,7 +34,7 @@ export function ChannelLogo({
 }: ChannelLogoProps) {
   const [imgFailed, setImgFailed] = useState(false);
   const gradientClass =
-    CATEGORY_GRADIENTS[category] || 'from-[#1E222A] via-[#171B22] to-[#111419] text-[#E5A93B]';
+    CATEGORY_GRADIENTS[category] || 'from-[#20222A] via-[#16181F] to-[#111419] text-[#E5A93B]';
   const showImage = Boolean(logoUrl && logoUrl.trim().length > 4 && !imgFailed);
 
   return (
@@ -49,7 +49,7 @@ export function ChannelLogo({
           referrerPolicy="no-referrer"
           loading="lazy"
           onError={() => setImgFailed(true)}
-          className="w-full h-full object-contain p-1 bg-[#14171D]"
+          className="w-full h-full object-contain p-1.5 bg-[#171B22]"
         />
       ) : (
         <span
