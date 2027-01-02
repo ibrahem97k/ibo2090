@@ -409,14 +409,18 @@ export default function App() {
         <header className="sticky top-0 z-30 bg-[#090B0E]/92 backdrop-blur-md border-b border-white/8">
           <KurdistanRibbon />
           <div className="max-w-[1380px] mx-auto px-4 sm:px-6 lg:px-8 h-14 sm:h-16 flex items-center justify-between gap-4">
-            {/* Brand Wordmark + Kurdistan Flag (RTL start = right edge) */}
+            {/* Brand Wordmark + New IBO IPTV App Icon (RTL start = right edge) */}
             <button
               type="button"
               dir="ltr"
               onClick={() => setView('live')}
               className="flex items-center gap-2.5 text-lg sm:text-xl font-extrabold tracking-tight text-white whitespace-nowrap shrink-0 hover:opacity-90 transition-opacity"
             >
-              <KurdistanFlag size="sm" />
+              <img
+                src="/assets/ibo-iptv-logo.png"
+                alt="IBO IPTV"
+                className="w-8 h-8 sm:w-9 sm:h-9 rounded-lg object-cover ring-1 ring-[#E5A93B]/40 shrink-0"
+              />
               <span>
                 IBO <span className="text-[#E5A93B]">IPTV 4K</span>
               </span>
