@@ -2,6 +2,7 @@ import type { User } from 'firebase/auth';
 import {
   Film,
   KeyRound,
+  Lock,
   LogOut,
   Plus,
   Trash2,
@@ -9,7 +10,7 @@ import {
   Upload,
   Users,
 } from 'lucide-react';
-import { type FormEvent, useEffect, useState } from 'react';
+import { type FormEvent, useEffect, useMemo, useState } from 'react';
 import firebaseConfig from '../../firebase-applet-config.json';
 import {
   deleteChannelsByIds,
@@ -26,6 +27,7 @@ import {
   ADMIN_EMAIL,
   type Channel,
   CHANNEL_CATEGORIES,
+  type ChannelGroup,
   type DeviceRecord,
   type Episode,
   type MediaItem,
@@ -34,6 +36,7 @@ import {
   type QualityTier,
 } from '../types';
 import { AdminCodesPanel } from './AdminCodesPanel';
+import { AdminGroupsPanel } from './AdminGroupsPanel';
 import { AdminImportPanel } from './AdminImportPanel';
 import { ChannelLogo } from './ChannelLogo';
 
@@ -41,17 +44,19 @@ interface AdminViewProps {
   user: User | null;
   authReady: boolean;
   channels: Channel[];
+  groups: ChannelGroup[];
   media: MediaItem[];
   onSignIn: () => Promise<void>;
   onSignOut: () => Promise<void>;
 }
 
-type AdminTab = 'overview' | 'channels' | 'import' | 'media' | 'codes';
+type AdminTab = 'overview' | 'channels' | 'groups' | 'import' | 'media' | 'codes';
 
 export function AdminView({
   user,
   authReady,
   channels,
+  groups,
   media,
   onSignIn,
   onSignOut,
@@ -92,6 +97,20 @@ export function AdminView({
   const isAdminUser = Boolean(
     user?.email && user.email.toLowerCase() === ADMIN_EMAIL.toLowerCase()
   );
+
+  const categoryOptions = useMemo(() => {
+    const seen = new Set<string>();
+    const list: string[] = [];
+    for (const raw of [...CHANNEL_CATEGORIES.filter((c) => c !== 'هەمووی'), ...groups.map((g) => g.name)]) {
+      const clean = raw.trim();
+      const key = clean.toLowerCase();
+      if (clean && !seen.has(key)) {
+        seen.add(key);
+        list.push(clean);
+      }
+    }
+    return list;
+  }, [groups]);
 
   const handleSignInClick = async () => {
     setAuthError(null);
@@ -372,6 +391,7 @@ export function AdminView({
         {[
           { key: 'overview' as const, label: 'ئامار و بینەران', icon: Users },
           { key: 'channels' as const, label: `کەنالەکان (${channels.length})`, icon: Tv },
+          { key: 'groups' as const, label: `کۆمەڵەکان و قوفڵ (${groups.length})`, icon: Lock },
           { key: 'import' as const, label: 'هاوردەکردن (Xtream / Forever / M3U)', icon: Upload },
           { key: 'media' as const, label: `فیلم و دراما (${media.length})`, icon: Film },
           { key: 'codes' as const, label: 'کۆدی چالاککردن و ئامێرەکان', icon: KeyRound },
@@ -503,7 +523,7 @@ export function AdminView({
                 onChange={(e) => setChCategory(e.target.value)}
                 className="min-h-[44px] px-3.5 rounded-xl bg-[#090B0E] border border-white/10 text-sm text-white focus:border-[#E5A93B] focus:outline-none"
               >
-                {CHANNEL_CATEGORIES.filter((c) => c !== 'هەمووی').map((cat) => (
+                {categoryOptions.map((cat) => (
                   <option key={cat} value={cat}>
                     {cat}
                   </option>
@@ -570,12 +590,16 @@ export function AdminView({
         </div>
       )}
 
+      {/* Custom Groups & Password Locks */}
+      {activeTab === 'groups' && <AdminGroupsPanel channels={channels} groups={groups} />}
+
       {/* Import Sources (Xtream, Forever, M3U URL, M3U File) */}
       {activeTab === 'import' && (
         <AdminImportPanel
           nextChannelNumber={
             channels.length ? Math.max(...channels.map((c) => c.channelNumber)) + 1 : 1
           }
+          groups={groups}
           onImported={() => {
             setActiveTab('channels');
           }}

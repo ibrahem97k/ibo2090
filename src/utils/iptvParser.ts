@@ -21,24 +21,76 @@ export function inferQuality(title: string, url = ''): QualityTier {
   return 'HD';
 }
 
+const COUNTRY_GROUP_RULES: Array<{ label: string; patterns: RegExp[] }> = [
+  { label: 'کوردستان', patterns: [/\b(ku|kurd|kurdish|kurdistan|sorani|badini|krm)\b/i, /کورد|هەولێر|سلێمانی|دهۆک/] },
+  { label: 'عێراق', patterns: [/\b(iq|iraq|iraqi|baghdad|basra)\b/i, /عێراق|عراق|بغداد/] },
+  { label: 'تورکیا', patterns: [/\b(tr|tur|turk|turkey|turkiye|turkish)\b/i, /تورک|ترکیا/] },
+  { label: 'ئێران', patterns: [/\b(ir|iran|persian|farsi)\b/i, /ئێران|ایران|فارسی/] },
+  { label: 'میسر', patterns: [/\b(eg|egypt|egyptian|masr)\b/i, /میسر|مصر/] },
+  { label: 'سووریا', patterns: [/\b(sy|syria|syrian|damascus)\b/i, /سووریا|سوريا/] },
+  { label: 'لوبنان', patterns: [/\b(lb|lebanon|lebanese|beirut)\b/i, /لوبنان|لبنان/] },
+  { label: 'سعودیە', patterns: [/\b(sa|ksa|saudi)\b/i, /سعودی|السعودية/] },
+  { label: 'ئیمارات', patterns: [/\b(ae|uae|dubai|emarat|emirates)\b/i, /ئیمارات|امارات/] },
+  { label: 'ئوردن', patterns: [/\b(jo|jordan|jordanian)\b/i, /ئوردن|الأردن/] },
+  { label: 'ئەفغانستان', patterns: [/\b(af|afg|afghan|afghanistan)\b/i, /ئەفغان/] },
+  { label: 'پاکستان', patterns: [/\b(pk|pak|pakistan|urdu)\b/i, /پاکستان/] },
+  { label: 'هیندستان', patterns: [/\b(in|ind|india|indian|hindi|bollywood)\b/i, /هیند/] },
+  { label: 'بەریتانیا', patterns: [/\b(uk|gb|britain|british|england|sky uk)\b/i, /بەریتانیا/] },
+  { label: 'ئەمریکا', patterns: [/\b(us|usa|america|american|united states)\b/i, /ئەمریکا/] },
+  { label: 'ئەڵمانیا', patterns: [/\b(de|ger|germany|german|deutsch)\b/i, /ئەڵمانیا|المانیا/] },
+  { label: 'فەڕەنسا', patterns: [/\b(fr|fra|france|french|francais)\b/i, /فەڕەنسا|فرنسا/] },
+  { label: 'ئیتاڵیا', patterns: [/\b(it|ita|italy|italian|italia)\b/i, /ئیتاڵیا|ایطالیا/] },
+  { label: 'ئیسپانیا', patterns: [/\b(es|esp|spain|spanish|espana)\b/i, /ئیسپانیا|اسبانیا/] },
+  { label: 'هۆڵەندا', patterns: [/\b(nl|nld|netherland|netherlands|holland|dutch)\b/i, /هۆڵەندا/] },
+  { label: 'سوید', patterns: [/\b(se|swe|sweden|swedish)\b/i, /سوید/] },
+  { label: 'نەرویج', patterns: [/\b(no|nor|norway|norwegian)\b/i, /نەرویج/] },
+  { label: 'ڕووسیا', patterns: [/\b(ru|rus|russia|russian)\b/i, /ڕووسیا|روسیا/] },
+  { label: 'عەرەبی', patterns: [/\b(ar|ara|arab|arabic|mbc|rotana|osn|shahid)\b/i, /عەرەبی|عربی/] },
+  { label: 'وەرزش', patterns: [/\b(sport|sports|bein|ssc|dazn|espn|football|soccer)\b/i, /وەرزش|رياضة/] },
+  { label: 'فیلم و سینەما', patterns: [/\b(movie|movies|cinema|film|films|box office)\b/i, /فیلم|سینەما/] },
+  { label: 'دراما و کەیف', patterns: [/\b(drama|series|entertain|entertainment)\b/i, /دراما|کەیف/] },
+  { label: 'هەواڵ', patterns: [/\b(news|akhbar)\b/i, /هەواڵ|أخبار|اخبار/] },
+  { label: 'مناڵان', patterns: [/\b(kid|kids|cartoon|anime|junior|spacetoon)\b/i, /مناڵ|أطفال|اطفال/] },
+  { label: 'بەڵگەنامەیی', patterns: [/\b(doc|docs|documentary|nat geo|discovery|history)\b/i, /بەڵگە/] },
+  { label: 'موزیک', patterns: [/\b(music|radio|fm|songs|mtv)\b/i, /موزیک|گۆرانی/] },
+  { label: 'ئیسلامی و قورئان', patterns: [/\b(islam|islamic|quran|makkah|madinah|deen)\b/i, /قورئان|ئیسلام|قرآن|اسلام/] },
+];
+
+export function detectCountryGroup(rawGroup: string, channelTitle = ''): string {
+  const cleanGroup = rawGroup.replace(/^[\[\(]*([A-Z]{2,3})[\]\)\|\-:\s]+/i, (full, code) => {
+    // Keep prefix visible inside matching string
+    return `${code} `;
+  }).trim();
+  const isNumericGroup = /^\d+$/.test(rawGroup.trim());
+  const groupText = isNumericGroup ? '' : `${rawGroup} ${cleanGroup}`.trim();
+  const combined = groupText || channelTitle;
+
+  if (groupText) {
+    for (const rule of COUNTRY_GROUP_RULES) {
+      if (rule.patterns.some((p) => p.test(groupText))) {
+        return rule.label;
+      }
+    }
+    const readable = rawGroup
+      .replace(/^[\|\-:\s•★]+/, '')
+      .replace(/[\|\-:\s•★]+$/, '')
+      .trim()
+      .slice(0, 40);
+    if (readable && !/^\d+$/.test(readable)) {
+      return readable;
+    }
+  }
+
+  for (const rule of COUNTRY_GROUP_RULES) {
+    if (rule.patterns.some((p) => p.test(combined))) {
+      return rule.label;
+    }
+  }
+  return 'نێودەوڵەتی';
+}
+
 export function normalizeCategory(rawGroup: string): string {
-  const g = rawGroup.trim().toLowerCase();
-  if (!g) return 'نێودەوڵەتی';
-  if (g.includes('kurd') || g.includes('کورد')) return 'کوردستان';
-  if (g.includes('sport') || g.includes('وەرزش') || g.includes('bein') || g.includes('ssc')) {
-    return 'وەرزش';
-  }
-  if (g.includes('movie') || g.includes('cinema') || g.includes('film') || g.includes('فیلم')) {
-    return 'فیلم و سینەما';
-  }
-  if (g.includes('drama') || g.includes('series') || g.includes('دراما') || g.includes('entertain')) {
-    return 'دراما و کەیف';
-  }
-  if (g.includes('news') || g.includes('هەواڵ')) return 'هەواڵ';
-  if (g.includes('kid') || g.includes('cartoon') || g.includes('مناڵ')) return 'مناڵان';
-  if (g.includes('doc') || g.includes('nat geo') || g.includes('بەڵگە')) return 'بەڵگەنامەیی';
-  if (g.includes('music') || g.includes('موزیک')) return 'موزیک';
-  return rawGroup.trim().slice(0, 40);
+  return detectCountryGroup(rawGroup);
 }
 
 function extractAttr(line: string, attr: string): string {
@@ -137,11 +189,13 @@ export function parseXtreamLiveStreams(
     if (!name || streamId === undefined || streamId === null) continue;
     const icon = typeof rec.stream_icon === 'string' ? rec.stream_icon.trim() : '';
     const categoryName = String(rec.category_name ?? rec.category_id ?? '').trim();
+    const groupLabel = detectCountryGroup(categoryName, name);
     results.push({
       title: name.slice(0, 120),
       streamUrl: buildXtreamStreamUrl(serverUrl, username, password, String(streamId), 'm3u8'),
       logoUrl: /^https?:\/\//i.test(icon) ? icon.slice(0, 990) : '',
-      category: normalizeCategory(categoryName),
+      category: groupLabel.slice(0, 60),
+      country: groupLabel.slice(0, 40),
       quality: inferQuality(name),
       sourceType: 'xtream',
     });
@@ -341,4 +395,31 @@ export function resizeMultiViewSlots<T extends { id: string }>(
     }
   }
   return result;
+}
+
+export function sanitizeDeviceCode(raw: string): string {
+  return raw.trim().toUpperCase().replace(/[^A-Z0-9-]/g, '').slice(0, 64);
+}
+
+export function buildActivationShareMessage(params: {
+  code: string;
+  deviceId?: string;
+  planLabel: string;
+  expiresAt?: string;
+  isAlreadyActive?: boolean;
+}): string {
+  const lines = [
+    `کۆدی چالاککردنی IBO IPTV 4K (${params.planLabel}):`,
+    params.code,
+  ];
+  if (params.deviceId) {
+    lines.push(`کۆدی ئامێر: ${params.deviceId}`);
+  }
+  if (params.expiresAt) {
+    lines.push(`بەرواری بەسەرچوون: ${params.expiresAt.slice(0, 10)}`);
+  }
+  if (params.isAlreadyActive) {
+    lines.push('ئامێرەکەت ڕاستەوخۆ چالاک کراوە و دەتوانیت ئەم کۆدەش لای خۆت بپارێزیت.');
+  }
+  return lines.join('\n');
 }

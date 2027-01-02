@@ -120,6 +120,21 @@
         "lastSeenAt": { "type": "string", "format": "date-time" }
       },
       "required": ["sessionId", "deviceType", "currentView", "lastSeenAt"]
+    },
+    "ChannelGroup": {
+      "title": "ChannelGroup",
+      "description": "Country or custom channel group with optional salted SHA-256 password lock.",
+      "type": "object",
+      "properties": {
+        "name": { "type": "string", "minLength": 1, "maxLength": 60 },
+        "isLocked": { "type": "boolean" },
+        "passwordSalt": { "type": "string", "maxLength": 64 },
+        "passwordHash": { "type": "string", "maxLength": 128 },
+        "orderIndex": { "type": "integer" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["name", "isLocked", "orderIndex", "createdAt", "updatedAt"]
     }
   },
   "firestore": {
@@ -150,6 +165,10 @@
     "/presence/{sessionId}": {
       "schema": { "$ref": "#/entities/PresenceSession" },
       "description": "Live online viewer heartbeat documents."
+    },
+    "/channelGroups/{groupId}": {
+      "schema": { "$ref": "#/entities/ChannelGroup" },
+      "description": "Country and custom channel groups with optional password lock hash."
     },
     "/admins/{uid}": {
       "schema": { "$ref": "#/entities/Device" },

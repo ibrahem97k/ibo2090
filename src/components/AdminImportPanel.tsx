@@ -1,7 +1,7 @@
 import { Check, FileUp, FolderOpen, Link2, Search, Server, Tv } from 'lucide-react';
 import { type ChangeEvent, type FormEvent, useState } from 'react';
-import { importChannelBatch, saveImportSource } from '../services/iptvStore';
-import type { ParsedChannelDraft } from '../types';
+import { ensureChannelGroupsExist, importChannelBatch, saveImportSource } from '../services/iptvStore';
+import type { ChannelGroup, ParsedChannelDraft } from '../types';
 import {
   parseForeverChannelLines,
   parseM3U,
@@ -11,6 +11,7 @@ import { ChannelLogo } from './ChannelLogo';
 
 interface AdminImportPanelProps {
   nextChannelNumber: number;
+  groups: ChannelGroup[];
   onImported: (count: number) => void;
 }
 
@@ -21,7 +22,11 @@ interface XtreamCategory {
 
 type ImportMode = 'xtream' | 'forever' | 'm3u_url' | 'm3u_file';
 
-export function AdminImportPanel({ nextChannelNumber, onImported }: AdminImportPanelProps) {
+export function AdminImportPanel({
+  nextChannelNumber,
+  groups,
+  onImported,
+}: AdminImportPanelProps) {
   const [mode, setMode] = useState<ImportMode>('xtream');
   const [sourceName, setSourceName] = useState('');
   const [serverUrl, setServerUrl] = useState('');
@@ -131,6 +136,7 @@ export function AdminImportPanel({ nextChannelNumber, onImported }: AdminImportP
         300
       );
       setPreview(parsed);
+      const uniqueGroups = new Set(parsed.map((p) => p.category)).size;
       const totalInfo =
         typeof json.totalCount === 'number' && json.totalCount > parsed.length
           ? ` (لە کۆی ${json.totalCount} کەنالی سێرڤەرەکە)`
@@ -138,7 +144,9 @@ export function AdminImportPanel({ nextChannelNumber, onImported }: AdminImportP
       const hint = json.truncated
         ? ' بۆ کەنالی زیاتر بەشێک هەڵبژێرە یان گەڕان بنووسە.'
         : '';
-      setSuccessMsg(`${parsed.length} کەنال خوێندرایەوە${totalInfo}.${hint} دوگمەی پاشەکەوتکردن دابگرە.`);
+      setSuccessMsg(
+        `${parsed.length} کەنال لە ${uniqueGroups} کۆمەڵەی وڵات/بەش خوێندرایەوە${totalInfo}.${hint} دوگمەی پاشەکەوتکردن دابگرە.`
+      );
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : 'هەڵە لە پەیوەندیکردن بە Xtream');
     } finally {
@@ -239,6 +247,10 @@ export function AdminImportPanel({ nextChannelNumber, onImported }: AdminImportP
     setBusy(true);
     try {
       const importedCount = await importChannelBatch(preview, nextChannelNumber);
+      const createdGroupsCount = await ensureChannelGroupsExist(
+        preview.map((p) => p.category),
+        groups
+      );
       await saveImportSource({
         name:
           sourceName.trim() ||
@@ -257,7 +269,11 @@ export function AdminImportPanel({ nextChannelNumber, onImported }: AdminImportP
         importedCount,
       });
       setPreview([]);
-      setSuccessMsg(`${importedCount} کەنال بە سەرکەوتوویی پاشەکەوت کران و بۆ هەموو ئامێرەکان زیاد بوون!`);
+      const grpNote =
+        createdGroupsCount > 0 ? ` و ${createdGroupsCount} کۆمەڵەی نوێ خۆکار دروست کران` : '';
+      setSuccessMsg(
+        `${importedCount} کەنال${grpNote} بە سەرکەوتوویی پاشەکەوت کران و بۆ هەموو ئامێرەکان زیاد بوون!`
+      );
       onImported(importedCount);
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : 'هەڵە لە پاشەکەوتکردنی کەنالەکان.');
@@ -523,7 +539,8 @@ export function AdminImportPanel({ nextChannelNumber, onImported }: AdminImportP
         <div className="bg-[#111419] border border-[#E5A93B]/40 rounded-2xl overflow-hidden">
           <div className="p-4 border-b border-white/10 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
             <div className="text-sm font-bold text-white">
-              پێشبینینی کەنالەکان ({preview.length} دانە — تا ٣٠٠ کەنال پاشەکەوت دەبێت)
+              پێشبینینی کەنالەکان ({preview.length} دانە ·{' '}
+              {new Set(preview.map((p) => p.category)).size} کۆمەڵە — خۆکار دروست دەبن)
             </div>
             <button
               type="button"

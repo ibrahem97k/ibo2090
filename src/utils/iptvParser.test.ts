@@ -2,8 +2,10 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
   applyChannelOrder,
+  buildActivationShareMessage,
   buildXtreamStreamUrl,
   calculateExpiryIso,
+  detectCountryGroup,
   detectDeviceType,
   formatCategoryLabel,
   formatChannelNumber,
@@ -17,9 +19,16 @@ import {
   parseM3U,
   parseXtreamLiveStreams,
   resizeMultiViewSlots,
+  sanitizeDeviceCode,
   setSlotChannel,
 } from './iptvParser';
-import type { Channel } from '../types';
+import {
+  hashGroupPassword,
+  isGroupCurrentlyLocked,
+  slugifyGroupId,
+  verifyGroupPassword,
+} from './groupLock';
+import type { Channel, ChannelGroup } from '../types';
 
 test('parseM3U extracts logos, categories, names, and stream URLs', () => {
   const sample = `#EXTM3U
@@ -151,4 +160,62 @@ test('setSlotChannel and resizeMultiViewSlots manage 1/2/4 multi-view grids clea
     backToOne.map((c) => c?.id),
     ['ch1']
   );
+});
+
+test('detectCountryGroup maps Xtream country prefixes and preserves custom groups', () => {
+  assert.equal(detectCountryGroup('TR| TURKEY'), 'تورکیا');
+  assert.equal(detectCountryGroup('IR| IRAN HD'), 'ئێران');
+  assert.equal(detectCountryGroup('AR| IRAQ'), 'عێراق');
+  assert.equal(detectCountryGroup('KU| KURDISTAN 4K'), 'کوردستان');
+  assert.equal(detectCountryGroup('DE| GERMANY'), 'ئەڵمانیا');
+  assert.equal(detectCountryGroup('UK| SPORTS'), 'بەریتانیا');
+  assert.equal(detectCountryGroup('BEIN SPORTS VIP'), 'وەرزش');
+  assert.equal(detectCountryGroup('| Custom VIP Family |'), 'Custom VIP Family');
+  assert.equal(detectCountryGroup('1234', 'Rudaw TV HD'), 'نێودەوڵەتی');
+  assert.equal(detectCountryGroup('1234', 'TR Show TV'), 'تورکیا');
+});
+
+test('groupLock hashes, verifies passwords, slugifies Kurdish IDs, and tracks unlocked groups', async () => {
+  const idKu = slugifyGroupId('کوردستان');
+  const idTr = slugifyGroupId('تورکیا');
+  const idVip = slugifyGroupId('VIP 4K');
+  assert.match(idKu, /^[a-zA-Z0-9_-]+$/);
+  assert.match(idTr, /^[a-zA-Z0-9_-]+$/);
+  assert.match(idVip, /^grp-vip-4k-[0-9a-f]{8}$/);
+  assert.notEqual(idKu, idTr);
+
+  const salt = 'a1b2c3d4e5f6';
+  const hash = await hashGroupPassword('4321', salt);
+  assert.equal(await verifyGroupPassword('4321', salt, hash), true);
+  assert.equal(await verifyGroupPassword('9999', salt, hash), false);
+  assert.equal(await verifyGroupPassword('', salt, hash), false);
+
+  const lockedGroup: ChannelGroup = {
+    id: idTr,
+    name: 'تورکیا',
+    isLocked: true,
+    passwordSalt: salt,
+    passwordHash: hash,
+    orderIndex: 1,
+    createdAt: '2026-01-01T00:00:00.000Z',
+    updatedAt: '2026-01-01T00:00:00.000Z',
+  };
+  assert.equal(isGroupCurrentlyLocked('تورکیا', [lockedGroup], new Set())?.id, idTr);
+  assert.equal(isGroupCurrentlyLocked('تورکیا', [lockedGroup], new Set([idTr])), null);
+  assert.equal(isGroupCurrentlyLocked('کوردستان', [lockedGroup], new Set()), null);
+});
+
+test('sanitizeDeviceCode and buildActivationShareMessage format shareable customer messages', () => {
+  assert.equal(sanitizeDeviceCode('  ibo-ab12-cd34! '), 'IBO-AB12-CD34');
+  const msg = buildActivationShareMessage({
+    code: '1M-9F4K-2Q8L',
+    deviceId: 'IBO-AB12-CD34',
+    planLabel: '١ مانگ',
+    expiresAt: '2027-02-01T00:00:00.000Z',
+    isAlreadyActive: true,
+  });
+  assert.match(msg, /1M-9F4K-2Q8L/);
+  assert.match(msg, /IBO-AB12-CD34/);
+  assert.match(msg, /2027-02-01/);
+  assert.match(msg, /ڕاستەوخۆ چالاک کراوە/);
 });

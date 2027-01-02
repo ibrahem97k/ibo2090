@@ -47,6 +47,52 @@ export default async function handler(req, res) {
       apiUrl.searchParams.set('category_id', categoryId);
     }
     const validated = await validateExternalUrl(apiUrl.toString());
+
+    if (safeAction === 'get_live_streams') {
+      let categoryMap = new Map();
+      let categoriesPromise = Promise.resolve(null);
+      if (!categoryName) {
+        const catUrl = new URL(`${cleanBase}/player_api.php`);
+        catUrl.searchParams.set('username', username.trim());
+        catUrl.searchParams.set('password', password.trim());
+        catUrl.searchParams.set('action', 'get_live_categories');
+        categoriesPromise = validateExternalUrl(catUrl.toString())
+          .then((v) => safeFetchText(v.toString(), 4 * 1024 * 1024, 15000))
+          .then((text) => JSON.parse(text))
+          .catch(() => null);
+      }
+      const [raw, catsParsed] = await Promise.all([
+        safeFetchText(validated.toString(), MAX_XTREAM_UPSTREAM_BYTES, 35000),
+        categoriesPromise,
+      ]);
+      if (Array.isArray(catsParsed)) {
+        for (const c of catsParsed) {
+          if (c && typeof c === 'object' && c.category_id !== undefined) {
+            categoryMap.set(
+              String(c.category_id),
+              String(c.category_name ?? c.category_id).trim().slice(0, 80)
+            );
+          }
+        }
+      }
+      const parsed = JSON.parse(raw);
+      const compacted = compactXtreamStreams(parsed, {
+        search,
+        categoryId,
+        categoryName,
+        categoryMap,
+        limit,
+      });
+      sendJson(res, 200, {
+        ...compacted,
+        categories: Array.from(categoryMap.entries()).map(([category_id, category_name]) => ({
+          category_id,
+          category_name,
+        })),
+      });
+      return;
+    }
+
     const raw = await safeFetchText(validated.toString(), MAX_XTREAM_UPSTREAM_BYTES, 35000);
     const parsed = JSON.parse(raw);
 
@@ -60,17 +106,6 @@ export default async function handler(req, res) {
             }))
         : [];
       sendJson(res, 200, { data: cats, totalCount: cats.length });
-      return;
-    }
-
-    if (safeAction === 'get_live_streams') {
-      const compacted = compactXtreamStreams(parsed, {
-        search,
-        categoryId,
-        categoryName,
-        limit,
-      });
-      sendJson(res, 200, compacted);
       return;
     }
 

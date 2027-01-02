@@ -19,6 +19,7 @@ import { db, handleFirestoreError, OperationType } from '../firebase';
 import type {
   ActivationCode,
   Channel,
+  ChannelGroup,
   DevicePref,
   DeviceRecord,
   DeviceType,
@@ -28,6 +29,7 @@ import type {
   PlanKey,
   PresenceSession,
 } from '../types';
+import { slugifyGroupId } from '../utils/groupLock';
 import { calculateExpiryIso, generateActivationCode } from '../utils/iptvParser';
 
 function toIsoString(val: unknown): string {
@@ -212,7 +214,7 @@ export async function importChannelBatch(
       category: d.category.trim().slice(0, 60),
       quality: d.quality,
       sourceType: d.sourceType,
-      country: '',
+      country: (d.country || '').trim().slice(0, 40),
       isActive: true,
       orderIndex: startingNumber + idx,
       createdAt: serverTimestamp(),
@@ -378,6 +380,78 @@ export async function activateDeviceDirectByAdmin(
       activatedAt: new Date().toISOString(),
       expiresAt,
       updatedAt: new Date().toISOString(),
+    };
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, `devices/${cleanId}`);
+  }
+}
+
+export async function activateDeviceAndIssueCode(
+  deviceId: string,
+  plan: PlanKey,
+  durationDays: number,
+  label: string,
+  deviceType: DeviceType = 'tv'
+): Promise<{ device: DeviceRecord; code: ActivationCode }> {
+  const cleanId = deviceId.trim().toUpperCase().replace(/[^A-Z0-9-]/g, '').slice(0, 64);
+  if (cleanId.length < 4) {
+    throw new Error('تکایە کۆدی ئامێرەکە (بۆ نموونە IBO-XXXX-XXXX) بنووسە.');
+  }
+  const safeDays = Math.max(1, Math.min(366, Math.round(durationDays)));
+  const cleanLabel = label.trim().slice(0, 120);
+  const newCode = generateActivationCode(plan).slice(0, 64);
+  const expiresAt = calculateExpiryIso(safeDays);
+  const nowIso = new Date().toISOString();
+
+  const batch = writeBatch(db);
+  batch.set(doc(db, 'activationCodes', newCode), {
+    code: newCode,
+    plan,
+    durationDays: safeDays,
+    status: 'unused',
+    targetDeviceId: cleanId,
+    activatedDeviceId: '',
+    customerNote: cleanLabel.slice(0, 160),
+    createdAt: serverTimestamp(),
+  });
+  batch.set(doc(db, 'devices', cleanId), {
+    deviceId: cleanId,
+    label: cleanLabel || 'کڕیار',
+    deviceType,
+    plan,
+    status: 'active',
+    codeUsed: newCode,
+    activatedAt: serverTimestamp(),
+    expiresAt,
+    updatedAt: serverTimestamp(),
+  });
+
+  try {
+    await batch.commit();
+    return {
+      device: {
+        id: cleanId,
+        deviceId: cleanId,
+        label: cleanLabel || 'کڕیار',
+        deviceType,
+        plan,
+        status: 'active',
+        codeUsed: newCode,
+        activatedAt: nowIso,
+        expiresAt,
+        updatedAt: nowIso,
+      },
+      code: {
+        id: newCode,
+        code: newCode,
+        plan,
+        durationDays: safeDays,
+        status: 'unused',
+        targetDeviceId: cleanId,
+        activatedDeviceId: '',
+        customerNote: cleanLabel.slice(0, 160),
+        createdAt: nowIso,
+      },
     };
   } catch (error) {
     handleFirestoreError(error, OperationType.WRITE, `devices/${cleanId}`);
@@ -686,4 +760,143 @@ export async function seedInitialContentIfEmpty(
     });
   });
   await batch.commit();
+}
+
+export function subscribeChannelGroups(
+  onData: (groups: ChannelGroup[]) => void,
+  onError?: (err: Error) => void
+): () => void {
+  const q = query(collection(db, 'channelGroups'), where('orderIndex', '>=', 0), limit(200));
+  return onSnapshot(
+    q,
+    (snap) => {
+      const list: ChannelGroup[] = snap.docs
+        .map((d) => {
+          const data = d.data();
+          return {
+            id: d.id,
+            name: String(data.name ?? '').trim(),
+            isLocked: Boolean(data.isLocked),
+            passwordSalt: String(data.passwordSalt ?? ''),
+            passwordHash: String(data.passwordHash ?? ''),
+            orderIndex: Number(data.orderIndex ?? 0),
+            createdAt: toIsoString(data.createdAt),
+            updatedAt: toIsoString(data.updatedAt),
+          };
+        })
+        .filter((g) => g.name.length > 0)
+        .sort((a, b) => a.orderIndex - b.orderIndex || a.name.localeCompare(b.name));
+      onData(list);
+    },
+    (error) => {
+      console.warn('Channel groups sync warning:', error.message);
+      onError?.(error);
+    }
+  );
+}
+
+export async function saveChannelGroup(group: {
+  id?: string;
+  name: string;
+  isLocked: boolean;
+  passwordSalt?: string;
+  passwordHash?: string;
+  orderIndex: number;
+  isNew?: boolean;
+}): Promise<string> {
+  const cleanName = group.name.trim().slice(0, 60);
+  if (!cleanName) throw new Error('تکایە ناوی کۆمەڵە بنووسە.');
+  const safeId =
+    group.id?.replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 64) || slugifyGroupId(cleanName);
+  const ref = doc(db, 'channelGroups', safeId);
+  const payload: Record<string, unknown> = {
+    name: cleanName,
+    isLocked: Boolean(group.isLocked),
+    passwordSalt: group.isLocked ? String(group.passwordSalt || '').slice(0, 64) : '',
+    passwordHash: group.isLocked ? String(group.passwordHash || '').slice(0, 128) : '',
+    orderIndex: Math.max(0, Math.min(9999, Math.round(group.orderIndex))),
+    updatedAt: serverTimestamp(),
+  };
+  try {
+    if (group.isNew) {
+      payload.createdAt = serverTimestamp();
+      await setDoc(ref, payload);
+    } else {
+      await setDoc(ref, { ...payload, createdAt: serverTimestamp() }, { merge: true });
+    }
+    return safeId;
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, `channelGroups/${safeId}`);
+  }
+}
+
+export async function updateChannelGroupLock(
+  group: ChannelGroup,
+  isLocked: boolean,
+  passwordSalt = '',
+  passwordHash = ''
+): Promise<void> {
+  const ref = doc(db, 'channelGroups', group.id);
+  try {
+    await updateDoc(ref, {
+      name: group.name.trim().slice(0, 60),
+      isLocked,
+      passwordSalt: isLocked ? passwordSalt.slice(0, 64) : '',
+      passwordHash: isLocked ? passwordHash.slice(0, 128) : '',
+      orderIndex: Math.max(0, Math.min(9999, Math.round(group.orderIndex))),
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, `channelGroups/${group.id}`);
+  }
+}
+
+export async function ensureChannelGroupsExist(
+  names: string[],
+  existingGroups: ChannelGroup[]
+): Promise<number> {
+  const existingNames = new Set(existingGroups.map((g) => g.name.trim().toLowerCase()));
+  const uniqueToCreate: string[] = [];
+  for (const raw of names) {
+    const clean = raw.trim().slice(0, 60);
+    if (!clean || /^\d+$/.test(clean)) continue;
+    const key = clean.toLowerCase();
+    if (!existingNames.has(key)) {
+      existingNames.add(key);
+      uniqueToCreate.push(clean);
+    }
+  }
+  if (uniqueToCreate.length === 0) return 0;
+
+  const baseOrder = existingGroups.length
+    ? Math.max(...existingGroups.map((g) => g.orderIndex)) + 1
+    : 0;
+  const subset = uniqueToCreate.slice(0, 100);
+  const batch = writeBatch(db);
+  subset.forEach((name, idx) => {
+    const id = slugifyGroupId(name);
+    batch.set(doc(db, 'channelGroups', id), {
+      name,
+      isLocked: false,
+      passwordSalt: '',
+      passwordHash: '',
+      orderIndex: Math.min(9999, baseOrder + idx),
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+  });
+  try {
+    await batch.commit();
+    return subset.length;
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, 'channelGroups');
+  }
+}
+
+export async function removeChannelGroup(groupId: string): Promise<void> {
+  try {
+    await deleteDoc(doc(db, 'channelGroups', groupId));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, `channelGroups/${groupId}`);
+  }
 }

@@ -1,8 +1,8 @@
 import { ArrowUpDown, LayoutGrid, Lock, Play, Plus, Search, Star, Tv } from 'lucide-react';
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { HERO_BANNER_IMAGE } from '../data/seedData';
-import type { Channel } from '../types';
-import { CHANNEL_CATEGORIES } from '../types';
+import type { Channel, ChannelGroup } from '../types';
+import { findGroupByName, isGroupCurrentlyLocked } from '../utils/groupLock';
 import { formatCategoryLabel, formatChannelNumber } from '../utils/iptvParser';
 import { ChannelLogo } from './ChannelLogo';
 import { KurdistanFlag, KurdistanRibbon } from './KurdistanFlag';
@@ -10,6 +10,11 @@ import { PWAInstallButton } from './PWAInstallButton';
 
 interface LiveChannelsViewProps {
   channels: Channel[];
+  groups: ChannelGroup[];
+  unlockedGroupIds: Set<string>;
+  lastUnlockedGroupName?: string | null;
+  onClearLastUnlockedGroup?: () => void;
+  onRequestUnlockGroup: (group: ChannelGroup) => void;
   favorites: string[];
   isActivated: boolean;
   canWatch: boolean;
@@ -27,6 +32,11 @@ const INITIAL_VISIBLE_COUNT = 60;
 
 export function LiveChannelsView({
   channels,
+  groups,
+  unlockedGroupIds,
+  lastUnlockedGroupName,
+  onClearLastUnlockedGroup,
+  onRequestUnlockGroup,
   favorites,
   isActivated,
   canWatch,
@@ -44,10 +54,44 @@ export function LiveChannelsView({
   const [showFavoritesOnly, setShowFavoritesOnly] = useState(false);
   const [visibleLimit, setVisibleLimit] = useState(INITIAL_VISIBLE_COUNT);
 
-  const availableCategories = useMemo(() => {
-    const present = new Set(channels.map((c) => formatCategoryLabel(c.category)));
-    return CHANNEL_CATEGORIES.filter((cat) => cat === 'هەمووی' || present.has(cat));
-  }, [channels]);
+  // Switch straight into a group right after the user unlocks it via password modal
+  useEffect(() => {
+    if (lastUnlockedGroupName) {
+      setSelectedCategory(lastUnlockedGroupName);
+      onClearLastUnlockedGroup?.();
+    }
+  }, [lastUnlockedGroupName, onClearLastUnlockedGroup]);
+
+  // If the currently selected group becomes locked again, bounce back to "هەمووی"
+  useEffect(() => {
+    if (
+      selectedCategory !== 'هەمووی' &&
+      isGroupCurrentlyLocked(selectedCategory, groups, unlockedGroupIds)
+    ) {
+      setSelectedCategory('هەمووی');
+    }
+  }, [selectedCategory, groups, unlockedGroupIds]);
+
+  const availableGroups = useMemo(() => {
+    const seen = new Set<string>();
+    const list: string[] = ['هەمووی'];
+    const addName = (raw: string) => {
+      const clean = raw.trim();
+      const key = clean.toLowerCase();
+      if (!clean || clean === 'هەمووی' || seen.has(key)) return;
+      seen.add(key);
+      list.push(clean);
+    };
+    // Admin-managed / auto-created groups in configured order
+    for (const grp of groups) {
+      addName(grp.name);
+    }
+    // Any channel category not yet synced into channelGroups
+    for (const ch of channels) {
+      addName(formatCategoryLabel(ch.category));
+    }
+    return list;
+  }, [channels, groups]);
 
   const channelIndexMap = useMemo(() => {
     const map = new Map<string, number>();
@@ -58,9 +102,13 @@ export function LiveChannelsView({
   const filtered = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
     return channels.filter((ch) => {
-      if (showFavoritesOnly && !favorites.includes(ch.id)) return false;
       const catLabel = formatCategoryLabel(ch.category);
-      if (selectedCategory !== 'هەمووی' && catLabel !== selectedCategory) return false;
+      // Hide channels inside currently locked groups so passwords cannot be bypassed via "هەمووی" or search
+      if (isGroupCurrentlyLocked(catLabel, groups, unlockedGroupIds)) return false;
+      if (showFavoritesOnly && !favorites.includes(ch.id)) return false;
+      if (selectedCategory !== 'هەمووی' && catLabel.toLowerCase() !== selectedCategory.toLowerCase()) {
+        return false;
+      }
       if (!q) return true;
       return (
         ch.title.toLowerCase().includes(q) ||
@@ -69,14 +117,31 @@ export function LiveChannelsView({
         String(channelIndexMap.get(ch.id) || '').includes(q)
       );
     });
-  }, [channels, favorites, selectedCategory, searchQuery, showFavoritesOnly, channelIndexMap]);
+  }, [
+    channels,
+    groups,
+    unlockedGroupIds,
+    favorites,
+    selectedCategory,
+    searchQuery,
+    showFavoritesOnly,
+    channelIndexMap,
+  ]);
 
   const isFiltering =
     searchQuery.trim().length > 0 || showFavoritesOnly || selectedCategory !== 'هەمووی';
   const visibleChannels = isFiltering ? filtered : filtered.slice(0, visibleLimit);
   const hasMore = !isFiltering && filtered.length > visibleLimit;
 
-  const featuredChannel = channels[0] || null;
+  const unlockedChannels = useMemo(
+    () =>
+      channels.filter(
+        (ch) => !isGroupCurrentlyLocked(formatCategoryLabel(ch.category), groups, unlockedGroupIds)
+      ),
+    [channels, groups, unlockedGroupIds]
+  );
+
+  const featuredChannel = unlockedChannels[0] || null;
   const featuredCategory = featuredChannel ? formatCategoryLabel(featuredChannel.category) : '';
 
   return (
@@ -174,7 +239,7 @@ export function LiveChannelsView({
                   )
                 )}
 
-                {featuredChannel && canWatch && channels.length >= 2 && onWatchMultiView && (
+                {featuredChannel && canWatch && unlockedChannels.length >= 2 && onWatchMultiView && (
                   <button
                     type="button"
                     onClick={onWatchMultiView}
@@ -276,28 +341,50 @@ export function LiveChannelsView({
             </div>
           </div>
 
-          {availableCategories.length > 1 && (
+          {availableGroups.length > 1 && (
             <div
               className="flex items-center gap-1.5 overflow-x-auto pb-1"
               role="tablist"
-              aria-label="جۆری کەنالەکان"
+              aria-label="کۆمەڵەی کەنالەکان"
             >
-              {availableCategories.map((cat) => (
-                <button
-                  key={cat}
-                  type="button"
-                  role="tab"
-                  aria-selected={selectedCategory === cat}
-                  onClick={() => setSelectedCategory(cat)}
-                  className={`min-h-[40px] px-4 rounded-xl text-xs sm:text-sm font-semibold whitespace-nowrap shrink-0 transition-colors ${
-                    selectedCategory === cat
-                      ? 'bg-[#E5A93B] text-[#090B0E]'
-                      : 'bg-[#111419] text-neutral-300 hover:bg-[#171B22] hover:text-white border border-white/8'
-                  }`}
-                >
-                  {cat}
-                </button>
-              ))}
+              {availableGroups.map((cat) => {
+                const lockedGroup =
+                  cat === 'هەمووی' ? null : isGroupCurrentlyLocked(cat, groups, unlockedGroupIds);
+                const metaGroup = cat === 'هەمووی' ? undefined : findGroupByName(groups, cat);
+                const isActive = selectedCategory.toLowerCase() === cat.toLowerCase();
+                return (
+                  <button
+                    key={cat}
+                    type="button"
+                    role="tab"
+                    aria-selected={isActive}
+                    onClick={() => {
+                      if (lockedGroup) {
+                        onRequestUnlockGroup(lockedGroup);
+                        return;
+                      }
+                      setSelectedCategory(cat);
+                    }}
+                    className={`min-h-[40px] px-4 rounded-xl text-xs sm:text-sm font-semibold whitespace-nowrap shrink-0 inline-flex items-center gap-1.5 transition-colors ${
+                      isActive
+                        ? 'bg-[#E5A93B] text-[#090B0E]'
+                        : lockedGroup
+                          ? 'bg-[#111419] text-[#F0B84D] hover:bg-[#171B22] border border-[#E5A93B]/35'
+                          : 'bg-[#111419] text-neutral-300 hover:bg-[#171B22] hover:text-white border border-white/8'
+                    }`}
+                  >
+                    {metaGroup?.isLocked && (
+                      <Lock
+                        className={`w-3.5 h-3.5 shrink-0 ${
+                          isActive ? 'text-[#090B0E]' : 'text-[#E5A93B]'
+                        }`}
+                        aria-label="قوفڵکراوە"
+                      />
+                    )}
+                    <span>{cat}</span>
+                  </button>
+                );
+              })}
             </div>
           )}
         </section>

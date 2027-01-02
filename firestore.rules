@@ -154,6 +154,24 @@ service cloud.firestore {
         data.lastSeenAt is timestamp;
     }
 
+    function isValidChannelGroup(data) {
+      return data.keys().hasAll(['name', 'isLocked', 'orderIndex', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly([
+          'name', 'isLocked', 'passwordSalt', 'passwordHash', 'orderIndex', 'createdAt', 'updatedAt'
+        ]) &&
+        data.name is string && data.name.size() >= 1 && data.name.size() <= 60 &&
+        data.isLocked is bool &&
+        (!('passwordSalt' in data) || (data.passwordSalt is string && data.passwordSalt.size() <= 64)) &&
+        (!('passwordHash' in data) || (data.passwordHash is string && data.passwordHash.size() <= 128)) &&
+        (!data.isLocked || (
+          'passwordSalt' in data && data.passwordSalt.size() >= 8 &&
+          'passwordHash' in data && data.passwordHash.size() >= 32
+        )) &&
+        data.orderIndex is int && data.orderIndex >= 0 && data.orderIndex <= 9999 &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
     function isValidCodeRedemption() {
       return existing().status == 'unused' &&
         incoming().status == 'active' &&
@@ -284,6 +302,21 @@ service cloud.firestore {
         incoming().lastSeenAt == request.time &&
         incoming().diff(existing()).affectedKeys().hasOnly(['deviceType', 'currentView', 'deviceId', 'lastSeenAt']);
       allow delete: if isValidId(sessionId);
+    }
+
+    // Channel Groups (country & custom groups with optional salted SHA-256 password lock)
+    match /channelGroups/{groupId} {
+      allow get: if isValidId(groupId);
+      allow list: if resource.data.orderIndex >= 0 || isAdmin();
+      allow create: if isAdmin() && isValidId(groupId) && isValidChannelGroup(incoming()) &&
+        incoming().createdAt == request.time && incoming().updatedAt == request.time;
+      allow update: if isAdmin() && isValidId(groupId) && isValidChannelGroup(incoming()) &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        incoming().diff(existing()).affectedKeys().hasOnly([
+          'name', 'isLocked', 'passwordSalt', 'passwordHash', 'orderIndex', 'updatedAt'
+        ]);
+      allow delete: if isAdmin() && isValidId(groupId);
     }
 
     // Admin allowlist docs

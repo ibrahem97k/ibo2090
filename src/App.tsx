@@ -11,6 +11,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ActivationView } from './components/ActivationView';
 import { AdminView } from './components/AdminView';
 import { ErrorBoundary } from './components/ErrorBoundary';
+import { GroupUnlockModal } from './components/GroupUnlockModal';
 import { KurdistanFlag, KurdistanRibbon } from './components/KurdistanFlag';
 import { LiveChannelsView } from './components/LiveChannelsView';
 import { LiveClock } from './components/LiveClock';
@@ -28,6 +29,7 @@ import {
   redeemActivationCode,
   removePresence,
   saveDevicePref,
+  subscribeChannelGroups,
   subscribeChannels,
   subscribeDeviceRecord,
   subscribeMedia,
@@ -36,15 +38,18 @@ import {
   ADMIN_EMAIL,
   type AppView,
   type Channel,
+  type ChannelGroup,
   type DeviceRecord,
   type Episode,
   type MediaItem,
   type MultiViewLayout,
   SUPPORT_PHONE,
 } from './types';
+import { isGroupCurrentlyLocked } from './utils/groupLock';
 import {
   applyChannelOrder,
   detectDeviceType,
+  formatCategoryLabel,
   generateDeviceId,
   getRemainingDays,
   isDeviceActivationValid,
@@ -54,6 +59,7 @@ import {
 const STORAGE_DEVICE_ID = 'ibo_iptv_device_id';
 const STORAGE_CHANNEL_ORDER = 'ibo_iptv_channel_order';
 const STORAGE_FAVORITES = 'ibo_iptv_favorites';
+const STORAGE_UNLOCKED_GROUPS = 'ibo_iptv_unlocked_groups';
 
 function getOrCreateDeviceId(): string {
   try {
@@ -103,6 +109,19 @@ export default function App() {
   const deviceTypeRef = useRef(detectDeviceType(typeof navigator !== 'undefined' ? navigator.userAgent : ''));
 
   const [rawChannels, setRawChannels] = useState<Channel[]>([]);
+  const [channelGroups, setChannelGroups] = useState<ChannelGroup[]>([]);
+  const [unlockedGroupIds, setUnlockedGroupIds] = useState<Set<string>>(() => {
+    try {
+      const raw = window.sessionStorage.getItem(STORAGE_UNLOCKED_GROUPS);
+      if (!raw) return new Set();
+      const parsed = JSON.parse(raw);
+      return Array.isArray(parsed) ? new Set(parsed.map(String)) : new Set();
+    } catch {
+      return new Set();
+    }
+  });
+  const [unlockModalGroup, setUnlockModalGroup] = useState<ChannelGroup | null>(null);
+  const [lastUnlockedGroupName, setLastUnlockedGroupName] = useState<string | null>(null);
   const [mediaItems, setMediaItems] = useState<MediaItem[]>(SEED_MEDIA);
   const cleanedLegacyRef = useRef(false);
   const [channelOrder, setChannelOrder] = useState<string[]>(() =>
@@ -129,6 +148,20 @@ export default function App() {
   const orderedChannels = useMemo(
     () => applyChannelOrder(rawChannels, channelOrder),
     [rawChannels, channelOrder]
+  );
+
+  // Exclude channels belonging to locked groups until unlocked for this session
+  const unlockedChannels = useMemo(
+    () =>
+      orderedChannels.filter(
+        (ch) =>
+          !isGroupCurrentlyLocked(
+            formatCategoryLabel(ch.category),
+            channelGroups,
+            unlockedGroupIds
+          )
+      ),
+    [orderedChannels, channelGroups, unlockedGroupIds]
   );
 
   const isAdminUser = Boolean(
@@ -185,6 +218,9 @@ export default function App() {
         }
       }
     });
+    const unsubGroups = subscribeChannelGroups((cloudGroups) => {
+      setChannelGroups(cloudGroups);
+    });
     const unsubMedia = subscribeMedia((cloudMedia) => {
       if (cloudMedia.length > 0) {
         setMediaItems(cloudMedia);
@@ -195,6 +231,7 @@ export default function App() {
     });
     return () => {
       unsubChannels();
+      unsubGroups();
       unsubMedia();
       unsubDevice();
     };
@@ -303,7 +340,37 @@ export default function App() {
     [deviceId]
   );
 
+  const handleUnlockGroup = useCallback(
+    (groupId: string) => {
+      const matched = channelGroups.find((g) => g.id === groupId);
+      setUnlockedGroupIds((prev) => {
+        const next = new Set(prev);
+        next.add(groupId);
+        try {
+          window.sessionStorage.setItem(STORAGE_UNLOCKED_GROUPS, JSON.stringify(Array.from(next)));
+        } catch {
+          // Ignore storage failure
+        }
+        return next;
+      });
+      setUnlockModalGroup(null);
+      if (matched) {
+        setLastUnlockedGroupName(matched.name);
+      }
+    },
+    [channelGroups]
+  );
+
   const handleWatchChannel = (channel: Channel, layout: MultiViewLayout = 1) => {
+    const locked = isGroupCurrentlyLocked(
+      formatCategoryLabel(channel.category),
+      channelGroups,
+      unlockedGroupIds
+    );
+    if (locked) {
+      setUnlockModalGroup(locked);
+      return;
+    }
     if (!canWatch) {
       setActiveChannel(null);
       setActiveMedia(null);
@@ -431,6 +498,11 @@ export default function App() {
             {view === 'live' && (
               <LiveChannelsView
                 channels={orderedChannels}
+                groups={channelGroups}
+                unlockedGroupIds={unlockedGroupIds}
+                lastUnlockedGroupName={lastUnlockedGroupName}
+                onClearLastUnlockedGroup={() => setLastUnlockedGroupName(null)}
+                onRequestUnlockGroup={(grp) => setUnlockModalGroup(grp)}
                 favorites={favorites}
                 isActivated={isActivated}
                 canWatch={canWatch}
@@ -438,7 +510,7 @@ export default function App() {
                 remainingDays={remainingDays}
                 onWatchChannel={(ch) => handleWatchChannel(ch, 1)}
                 onWatchMultiView={() => {
-                  if (orderedChannels[0]) handleWatchChannel(orderedChannels[0], 4);
+                  if (unlockedChannels[0]) handleWatchChannel(unlockedChannels[0], 4);
                 }}
                 onToggleFavorite={handleToggleFavorite}
                 onGoToReorder={() => setView('reorder')}
@@ -467,7 +539,7 @@ export default function App() {
 
             {view === 'reorder' && (
               <ReorderView
-                channels={orderedChannels}
+                channels={unlockedChannels}
                 favorites={favorites}
                 isActivated={isActivated}
                 onMoveChannel={handleMoveChannel}
@@ -492,6 +564,7 @@ export default function App() {
                 user={user}
                 authReady={authReady}
                 channels={orderedChannels}
+                groups={channelGroups}
                 media={mediaItems}
                 onSignIn={async () => {
                   await signInWithPopup(auth, googleProvider);
@@ -570,7 +643,7 @@ export default function App() {
             activeChannel={activeChannel}
             activeMedia={activeMedia}
             initialLayout={playerInitialLayout}
-            channels={orderedChannels}
+            channels={unlockedChannels}
             favorites={favorites}
             onSelectChannel={(ch) => {
               if (!canWatch) {
@@ -598,6 +671,14 @@ export default function App() {
               setActiveChannel(null);
               setActiveMedia(null);
             }}
+          />
+        )}
+
+        {unlockModalGroup && (
+          <GroupUnlockModal
+            group={unlockModalGroup}
+            onUnlock={handleUnlockGroup}
+            onClose={() => setUnlockModalGroup(null)}
           />
         )}
 

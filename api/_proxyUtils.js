@@ -257,6 +257,7 @@ export function compactXtreamStreams(items, options = {}) {
     typeof options.categoryId === 'string' ? options.categoryId.trim() : '';
   const categoryName =
     typeof options.categoryName === 'string' ? options.categoryName.trim() : '';
+  const categoryMap = options.categoryMap instanceof Map ? options.categoryMap : null;
   const maxItems = Math.max(1, Math.min(1000, Number(options.limit) || 300));
   const totalCount = items.length;
 
@@ -270,7 +271,17 @@ export function compactXtreamStreams(items, options = {}) {
     if (!name || streamId === undefined || streamId === null) continue;
     const itemCatId = String(raw.category_id ?? '').trim();
     if (categoryId && itemCatId !== categoryId) continue;
-    if (search && !name.toLowerCase().includes(search)) continue;
+    const mappedCatName =
+      categoryName ||
+      (categoryMap && itemCatId ? categoryMap.get(itemCatId) || '' : '') ||
+      String(raw.category_name ?? '').trim();
+    if (
+      search &&
+      !name.toLowerCase().includes(search) &&
+      !mappedCatName.toLowerCase().includes(search)
+    ) {
+      continue;
+    }
     filteredCount++;
     if (matched.length < maxItems) {
       const icon = typeof raw.stream_icon === 'string' ? raw.stream_icon.trim() : '';
@@ -279,7 +290,7 @@ export function compactXtreamStreams(items, options = {}) {
         name: name.slice(0, 120),
         stream_icon: /^https?:\/\//i.test(icon) ? icon.slice(0, 500) : '',
         category_id: itemCatId,
-        category_name: categoryName || String(raw.category_name ?? '').trim().slice(0, 60),
+        category_name: mappedCatName.slice(0, 80),
       });
     }
   }

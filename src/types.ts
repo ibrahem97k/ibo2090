@@ -176,11 +176,23 @@ export interface PresenceSession {
   lastSeenAt: string;
 }
 
+export interface ChannelGroup {
+  id: string;
+  name: string;
+  isLocked: boolean;
+  passwordSalt: string;
+  passwordHash: string;
+  orderIndex: number;
+  createdAt: string;
+  updatedAt: string;
+}
+
 export interface ParsedChannelDraft {
   title: string;
   streamUrl: string;
   logoUrl: string;
   category: string;
+  country?: string;
   quality: QualityTier;
   sourceType: SourceType;
 }
