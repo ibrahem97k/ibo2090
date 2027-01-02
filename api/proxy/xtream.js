@@ -1,12 +1,14 @@
 import {
   compactXtreamStreams,
+  getCachedCatalog,
   readJsonBody,
   safeFetchText,
   sendJson,
+  setCachedCatalog,
   validateExternalUrl,
 } from '../_proxyUtils.js';
 
-const MAX_XTREAM_UPSTREAM_BYTES = 64 * 1024 * 1024;
+const MAX_XTREAM_UPSTREAM_BYTES = 96 * 1024 * 1024;
 
 export default async function handler(req, res) {
   if (req.method !== 'POST') {
@@ -22,7 +24,8 @@ export default async function handler(req, res) {
     const categoryId = typeof body.categoryId === 'string' ? body.categoryId.trim() : '';
     const categoryName = typeof body.categoryName === 'string' ? body.categoryName.trim() : '';
     const search = typeof body.search === 'string' ? body.search.trim() : '';
-    const limit = Number(body.limit) || 300;
+    const limit = Number(body.limit) || 2000;
+    const offset = Math.max(0, Math.floor(Number(body.offset) || 0));
 
     if (!serverUrl || !username || !password) {
       sendJson(res, 400, { error: 'سێرڤەر و ناوی بەکارهێنەر و وشەی نهێنی پێویستن' });
@@ -49,43 +52,52 @@ export default async function handler(req, res) {
     const validated = await validateExternalUrl(apiUrl.toString());
 
     if (safeAction === 'get_live_streams') {
-      let categoryMap = new Map();
-      let categoriesPromise = Promise.resolve(null);
-      if (!categoryName) {
-        const catUrl = new URL(`${cleanBase}/player_api.php`);
-        catUrl.searchParams.set('username', username.trim());
-        catUrl.searchParams.set('password', password.trim());
-        catUrl.searchParams.set('action', 'get_live_categories');
-        categoriesPromise = validateExternalUrl(catUrl.toString())
-          .then((v) => safeFetchText(v.toString(), 4 * 1024 * 1024, 15000))
-          .then((text) => JSON.parse(text))
-          .catch(() => null);
-      }
-      const [raw, catsParsed] = await Promise.all([
-        safeFetchText(validated.toString(), MAX_XTREAM_UPSTREAM_BYTES, 35000),
-        categoriesPromise,
-      ]);
-      if (Array.isArray(catsParsed)) {
-        for (const c of catsParsed) {
-          if (c && typeof c === 'object' && c.category_id !== undefined) {
-            categoryMap.set(
-              String(c.category_id),
-              String(c.category_name ?? c.category_id).trim().slice(0, 80)
-            );
+      const cacheKey = `xtream:${validated.toString()}`;
+      let cached = getCachedCatalog(cacheKey);
+      if (!cached) {
+        let categoryMap = new Map();
+        let categoriesPromise = Promise.resolve(null);
+        if (!categoryName) {
+          const catUrl = new URL(`${cleanBase}/player_api.php`);
+          catUrl.searchParams.set('username', username.trim());
+          catUrl.searchParams.set('password', password.trim());
+          catUrl.searchParams.set('action', 'get_live_categories');
+          categoriesPromise = validateExternalUrl(catUrl.toString())
+            .then((v) => safeFetchText(v.toString(), 6 * 1024 * 1024, 20000))
+            .then((text) => JSON.parse(text))
+            .catch(() => null);
+        }
+        const [raw, catsParsed] = await Promise.all([
+          safeFetchText(validated.toString(), MAX_XTREAM_UPSTREAM_BYTES, 50000),
+          categoriesPromise,
+        ]);
+        if (Array.isArray(catsParsed)) {
+          for (const c of catsParsed) {
+            if (c && typeof c === 'object' && c.category_id !== undefined) {
+              categoryMap.set(
+                String(c.category_id),
+                String(c.category_name ?? c.category_id).trim().slice(0, 80)
+              );
+            }
           }
         }
+        const parsed = JSON.parse(raw);
+        cached = { parsed, categoryMap };
+        if (Array.isArray(parsed)) {
+          setCachedCatalog(cacheKey, cached);
+        }
       }
-      const parsed = JSON.parse(raw);
-      const compacted = compactXtreamStreams(parsed, {
+      const compacted = compactXtreamStreams(cached.parsed, {
         search,
         categoryId,
         categoryName,
-        categoryMap,
+        categoryMap: cached.categoryMap,
         limit,
+        offset,
       });
       sendJson(res, 200, {
         ...compacted,
-        categories: Array.from(categoryMap.entries()).map(([category_id, category_name]) => ({
+        categories: Array.from(cached.categoryMap.entries()).map(([category_id, category_name]) => ({
           category_id,
           category_name,
         })),
@@ -93,7 +105,7 @@ export default async function handler(req, res) {
       return;
     }
 
-    const raw = await safeFetchText(validated.toString(), MAX_XTREAM_UPSTREAM_BYTES, 35000);
+    const raw = await safeFetchText(validated.toString(), MAX_XTREAM_UPSTREAM_BYTES, 50000);
     const parsed = JSON.parse(raw);
 
     if (safeAction === 'get_live_categories') {

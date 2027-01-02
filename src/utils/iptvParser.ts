@@ -102,7 +102,7 @@ function extractAttr(line: string, attr: string): string {
 export function parseM3U(
   content: string,
   sourceType: SourceType = 'm3u',
-  maxItems = 300
+  maxItems = 200000
 ): ParsedChannelDraft[] {
   if (!content || typeof content !== 'string') return [];
   const lines = content.split(/\r?\n/);
@@ -175,7 +175,7 @@ export function parseXtreamLiveStreams(
   serverUrl: string,
   username: string,
   password: string,
-  maxItems = 300
+  maxItems = 200000
 ): ParsedChannelDraft[] {
   if (!Array.isArray(items)) return [];
   const results: ParsedChannelDraft[] = [];
@@ -214,7 +214,7 @@ export function parseForeverChannelLines(
     .filter(Boolean);
   const results: ParsedChannelDraft[] = [];
   for (const line of lines) {
-    if (results.length >= 200) break;
+    if (results.length >= 200000) break;
     const parts = line.split('|').map((p) => p.trim());
     if (parts.length >= 2 && /^https?:\/\//i.test(parts[1])) {
       results.push({
@@ -289,8 +289,8 @@ export function applyChannelOrder(channels: Channel[], customOrder: string[]): C
     if (!rank.has(id)) rank.set(id, idx);
   });
   return [...channels].sort((a, b) => {
-    const ra = rank.has(a.id) ? rank.get(a.id)! : 100000 + a.orderIndex;
-    const rb = rank.has(b.id) ? rank.get(b.id)! : 100000 + b.orderIndex;
+    const ra = rank.has(a.id) ? rank.get(a.id)! : 1000000 + a.orderIndex;
+    const rb = rank.has(b.id) ? rank.get(b.id)! : 1000000 + b.orderIndex;
     return ra - rb || a.channelNumber - b.channelNumber;
   });
 }

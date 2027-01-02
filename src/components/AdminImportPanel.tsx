@@ -1,6 +1,6 @@
-import { Check, FileUp, FolderOpen, Link2, Search, Server, Tv } from 'lucide-react';
-import { type ChangeEvent, type FormEvent, useState } from 'react';
-import { ensureChannelGroupsExist, importChannelBatch, saveImportSource } from '../services/iptvStore';
+import { Check, FileUp, FolderOpen, Link2, Search, Server, Tv, X } from 'lucide-react';
+import { type ChangeEvent, type FormEvent, useRef, useState } from 'react';
+import { ensureChannelGroupsExist, saveChannelPacks, saveImportSource } from '../services/iptvStore';
 import type { ChannelGroup, ParsedChannelDraft } from '../types';
 import {
   parseForeverChannelLines,
@@ -44,12 +44,20 @@ export function AdminImportPanel({
 
   const [preview, setPreview] = useState<ParsedChannelDraft[]>([]);
   const [busy, setBusy] = useState(false);
+  const [progressText, setProgressText] = useState<string | null>(null);
+  const [progressPct, setProgressPct] = useState<number | null>(null);
+  const cancelImportRef = useRef(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [successMsg, setSuccessMsg] = useState<string | null>(null);
+
+  const PAGE_SIZE = 5000;
+  const MAX_CHANNELS = 200000;
 
   const resetMessages = () => {
     setErrorMsg(null);
     setSuccessMsg(null);
+    setProgressText(null);
+    setProgressPct(null);
   };
 
   const handleLoadXtreamCategories = async () => {
@@ -95,59 +103,100 @@ export function AdminImportPanel({
       return;
     }
     const chosenCat = xtreamCategories.find((c) => c.category_id === selectedCategoryId);
+    cancelImportRef.current = false;
     setBusy(true);
+    setProgressText('پەیوەندیکردن بە سێرڤەری Xtream...');
+    setProgressPct(5);
     try {
-      const res = await fetch('/api/proxy/xtream', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          serverUrl: serverUrl.trim(),
-          username: username.trim(),
-          password: password.trim(),
-          action: 'get_live_streams',
-          categoryId: selectedCategoryId || undefined,
-          categoryName: chosenCat?.category_name || undefined,
-          search: xtreamSearch.trim() || undefined,
-          limit: 300,
-        }),
-      });
-      const json = (await res.json()) as {
-        data?: unknown;
-        totalCount?: number;
-        filteredCount?: number;
-        truncated?: boolean;
-        error?: string;
-      };
-      if (!res.ok) {
-        throw new Error(json.error || 'نەتوانرا پەیوەندی بە سێرڤەری Xtream بکرێت');
+      const collected: ParsedChannelDraft[] = [];
+      let offset = 0;
+      let totalCount = 0;
+      let filteredCount = 0;
+      let keepGoing = true;
+
+      while (keepGoing && collected.length < MAX_CHANNELS && !cancelImportRef.current) {
+        const res = await fetch('/api/proxy/xtream', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            serverUrl: serverUrl.trim(),
+            username: username.trim(),
+            password: password.trim(),
+            action: 'get_live_streams',
+            categoryId: selectedCategoryId || undefined,
+            categoryName: chosenCat?.category_name || undefined,
+            search: xtreamSearch.trim() || undefined,
+            limit: PAGE_SIZE,
+            offset,
+          }),
+        });
+        const json = (await res.json()) as {
+          data?: unknown;
+          totalCount?: number;
+          filteredCount?: number;
+          nextOffset?: number;
+          truncated?: boolean;
+          error?: string;
+        };
+        if (!res.ok) {
+          throw new Error(json.error || 'نەتوانرا پەیوەندی بە سێرڤەری Xtream بکرێت');
+        }
+        const batchData = Array.isArray(json.data) ? json.data : [];
+        if (typeof json.totalCount === 'number') totalCount = json.totalCount;
+        if (typeof json.filteredCount === 'number') filteredCount = json.filteredCount;
+
+        if (batchData.length === 0) {
+          break;
+        }
+        const parsedBatch = parseXtreamLiveStreams(
+          batchData,
+          serverUrl.trim(),
+          username.trim(),
+          password.trim(),
+          PAGE_SIZE
+        );
+        for (let i = 0; i < parsedBatch.length; i++) {
+          collected.push(parsedBatch[i]);
+        }
+
+        const expectedTotal = Math.min(MAX_CHANNELS, filteredCount || totalCount || collected.length);
+        const pct = expectedTotal > 0 ? Math.min(99, Math.round((collected.length / expectedTotal) * 100)) : 50;
+        setProgressPct(pct);
+        setProgressText(
+          `${collected.length.toLocaleString('en-US')} کەنال لە ${expectedTotal.toLocaleString('en-US')} خوێندرایەوە...`
+        );
+
+        const nextOff = typeof json.nextOffset === 'number' ? json.nextOffset : offset + batchData.length;
+        if (!json.truncated || nextOff <= offset) {
+          keepGoing = false;
+        } else {
+          offset = nextOff;
+        }
       }
-      if (!Array.isArray(json.data) || json.data.length === 0) {
+
+      if (collected.length === 0) {
         throw new Error(
           xtreamSearch.trim()
             ? 'هیچ کەنالێک بەم ناوە نەدۆزرایەوە.'
             : 'هیچ کەنالێک لەم هەژمارەی Xtream نەدۆزرایەوە.'
         );
       }
-      const parsed = parseXtreamLiveStreams(
-        json.data,
-        serverUrl.trim(),
-        username.trim(),
-        password.trim(),
-        300
-      );
-      setPreview(parsed);
-      const uniqueGroups = new Set(parsed.map((p) => p.category)).size;
+
+      setPreview(collected);
+      const uniqueGroups = new Set(collected.map((p) => p.category)).size;
+      const stoppedNote = cancelImportRef.current ? ' (لەسەر داوای خۆت ڕاگیرا)' : '';
       const totalInfo =
-        typeof json.totalCount === 'number' && json.totalCount > parsed.length
-          ? ` (لە کۆی ${json.totalCount} کەنالی سێرڤەرەکە)`
+        totalCount > collected.length
+          ? ` (لە کۆی ${totalCount.toLocaleString('en-US')} کەنال)`
           : '';
-      const hint = json.truncated
-        ? ' بۆ کەنالی زیاتر بەشێک هەڵبژێرە یان گەڕان بنووسە.'
-        : '';
+      setProgressPct(100);
+      setProgressText(null);
       setSuccessMsg(
-        `${parsed.length} کەنال لە ${uniqueGroups} کۆمەڵەی وڵات/بەش خوێندرایەوە${totalInfo}.${hint} دوگمەی پاشەکەوتکردن دابگرە.`
+        `${collected.length.toLocaleString('en-US')} کەنال لە ${uniqueGroups} کۆمەڵەی وڵات/بەش خوێندرایەوە${totalInfo}${stoppedNote}. دوگمەی پاشەکەوتکردن دابگرە.`
       );
     } catch (err) {
+      setProgressText(null);
+      setProgressPct(null);
       setErrorMsg(err instanceof Error ? err.message : 'هەڵە لە پەیوەندیکردن بە Xtream');
     } finally {
       setBusy(false);
@@ -161,37 +210,81 @@ export function AdminImportPanel({
       setErrorMsg('تکایە لینکی M3U بنووسە.');
       return;
     }
+    cancelImportRef.current = false;
     setBusy(true);
+    setProgressText('خوێندنەوەی لینکی M3U...');
+    setProgressPct(5);
     try {
-      const res = await fetch('/api/proxy/m3u', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          url: m3uUrl.trim(),
-          search: m3uSearch.trim() || undefined,
-          limit: 300,
-        }),
-      });
-      const json = (await res.json()) as {
-        content?: string;
-        totalCount?: number;
-        truncated?: boolean;
-        error?: string;
-      };
-      if (!res.ok || !json.content) {
-        throw new Error(json.error || 'نەتوانرا لینکی M3U بخوێندرێتەوە.');
+      const collected: ParsedChannelDraft[] = [];
+      let offset = 0;
+      let totalCount = 0;
+      let filteredCount = 0;
+      let keepGoing = true;
+
+      while (keepGoing && collected.length < MAX_CHANNELS && !cancelImportRef.current) {
+        const res = await fetch('/api/proxy/m3u', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            url: m3uUrl.trim(),
+            search: m3uSearch.trim() || undefined,
+            limit: PAGE_SIZE,
+            offset,
+          }),
+        });
+        const json = (await res.json()) as {
+          content?: string;
+          totalCount?: number;
+          filteredCount?: number;
+          nextOffset?: number;
+          truncated?: boolean;
+          error?: string;
+        };
+        if (!res.ok || !json.content) {
+          throw new Error(json.error || 'نەتوانرا لینکی M3U بخوێندرێتەوە.');
+        }
+        if (typeof json.totalCount === 'number') totalCount = json.totalCount;
+        if (typeof json.filteredCount === 'number') filteredCount = json.filteredCount;
+
+        const parsedBatch = parseM3U(json.content, 'm3u', PAGE_SIZE);
+        if (parsedBatch.length === 0) break;
+        for (let i = 0; i < parsedBatch.length; i++) {
+          collected.push(parsedBatch[i]);
+        }
+
+        const expectedTotal = Math.min(MAX_CHANNELS, filteredCount || totalCount || collected.length);
+        const pct = expectedTotal > 0 ? Math.min(99, Math.round((collected.length / expectedTotal) * 100)) : 50;
+        setProgressPct(pct);
+        setProgressText(
+          `${collected.length.toLocaleString('en-US')} کەنال لە ${expectedTotal.toLocaleString('en-US')} خوێندرایەوە...`
+        );
+
+        const nextOff = typeof json.nextOffset === 'number' ? json.nextOffset : offset + parsedBatch.length;
+        if (!json.truncated || nextOff <= offset) {
+          keepGoing = false;
+        } else {
+          offset = nextOff;
+        }
       }
-      const parsed = parseM3U(json.content, 'm3u', 300);
-      if (parsed.length === 0) {
+
+      if (collected.length === 0) {
         throw new Error('هیچ کەنالێکی دروست لەم لینکی M3U نەدۆزرایەوە.');
       }
-      setPreview(parsed);
+      setPreview(collected);
+      const uniqueGroups = new Set(collected.map((p) => p.category)).size;
+      const stoppedNote = cancelImportRef.current ? ' (ڕاگیرا)' : '';
       const totalInfo =
-        typeof json.totalCount === 'number' && json.totalCount > parsed.length
-          ? ` (لە کۆی ${json.totalCount} کەنال)`
+        totalCount > collected.length
+          ? ` (لە کۆی ${totalCount.toLocaleString('en-US')} کەنال)`
           : '';
-      setSuccessMsg(`${parsed.length} کەنال لە لینکەکە خوێندرایەوە${totalInfo}.`);
+      setProgressPct(100);
+      setProgressText(null);
+      setSuccessMsg(
+        `${collected.length.toLocaleString('en-US')} کەنال لە ${uniqueGroups} کۆمەڵە خوێندرایەوە${totalInfo}${stoppedNote}.`
+      );
     } catch (err) {
+      setProgressText(null);
+      setProgressPct(null);
       setErrorMsg(err instanceof Error ? err.message : 'هەڵە لە خوێندنەوەی لینکی M3U');
     } finally {
       setBusy(false);
@@ -203,17 +296,25 @@ export function AdminImportPanel({
     const file = e.target.files?.[0];
     if (!file) return;
     setSourceName((prev) => prev || file.name.slice(0, 80));
+    setBusy(true);
+    setProgressText('خوێندنەوەی فایلی M3U...');
     try {
       const text = await file.text();
-      const parsed = parseM3U(text, 'm3u', 300);
+      const parsed = parseM3U(text, 'm3u', MAX_CHANNELS);
       if (parsed.length === 0) {
         setErrorMsg('هیچ کەنالێک لە ناو ئەم فایلە M3U نەدۆزرایەوە.');
         return;
       }
       setPreview(parsed);
-      setSuccessMsg(`${parsed.length} کەنال لە فایلەکە خوێندرایەوە. ئامادەیە بۆ پاشەکەوتکردن.`);
+      const uniqueGroups = new Set(parsed.map((p) => p.category)).size;
+      setSuccessMsg(
+        `${parsed.length.toLocaleString('en-US')} کەنال لە ${uniqueGroups} کۆمەڵە خوێندرایەوە. ئامادەیە بۆ پاشەکەوتکردن.`
+      );
     } catch {
       setErrorMsg('نەتوانرا فایلەکە بخوێندرێتەوە.');
+    } finally {
+      setBusy(false);
+      setProgressText(null);
     }
   };
 
@@ -230,7 +331,7 @@ export function AdminImportPanel({
       return;
     }
     const parsed = trimmed.includes('#EXTM3U') || trimmed.includes('#EXTINF')
-      ? parseM3U(trimmed, 'forever', 300)
+      ? parseM3U(trimmed, 'forever', MAX_CHANNELS)
       : parseForeverChannelLines(trimmed, foreverCode.trim());
 
     if (parsed.length === 0) {
@@ -238,15 +339,29 @@ export function AdminImportPanel({
       return;
     }
     setPreview(parsed);
-    setSuccessMsg(`${parsed.length} کەنالی Forever ئامادەن بۆ زیادکردن.`);
+    setSuccessMsg(`${parsed.length.toLocaleString('en-US')} کەنالی Forever ئامادەن بۆ زیادکردن.`);
   };
 
   const handleCommitImport = async () => {
     if (preview.length === 0) return;
     resetMessages();
     setBusy(true);
+    setProgressPct(0);
+    setProgressText('ئامادەکردنی پاکێتەکان بۆ پاشەکەوتکردن...');
     try {
-      const importedCount = await importChannelBatch(preview, nextChannelNumber);
+      const { savedChannels, packCount } = await saveChannelPacks(
+        preview,
+        nextChannelNumber,
+        (donePacks, totalPacks, savedSoFar) => {
+          const pct = Math.min(95, Math.round((donePacks / Math.max(1, totalPacks)) * 95));
+          setProgressPct(pct);
+          setProgressText(
+            `پاشەکەوتکردنی پاکێتی ${donePacks} لە ${totalPacks} (${savedSoFar.toLocaleString('en-US')} کەنال)...`
+          );
+        }
+      );
+      setProgressText('دروستکردنی کۆمەڵەی وڵاتەکان...');
+      setProgressPct(97);
       const createdGroupsCount = await ensureChannelGroupsExist(
         preview.map((p) => p.category),
         groups
@@ -266,16 +381,20 @@ export function AdminImportPanel({
         username: mode === 'xtream' ? username.trim() : '',
         password: mode === 'xtream' ? password.trim() : '',
         foreverCode: mode === 'forever' ? foreverCode.trim() : '',
-        importedCount,
+        importedCount: Math.min(250000, savedChannels),
       });
       setPreview([]);
+      setProgressText(null);
+      setProgressPct(null);
       const grpNote =
         createdGroupsCount > 0 ? ` و ${createdGroupsCount} کۆمەڵەی نوێ خۆکار دروست کران` : '';
       setSuccessMsg(
-        `${importedCount} کەنال${grpNote} بە سەرکەوتوویی پاشەکەوت کران و بۆ هەموو ئامێرەکان زیاد بوون!`
+        `${savedChannels.toLocaleString('en-US')} کەنال لە ${packCount} پاکێتی خێرادا${grpNote} بە سەرکەوتوویی پاشەکەوت کران!`
       );
-      onImported(importedCount);
+      onImported(savedChannels);
     } catch (err) {
+      setProgressText(null);
+      setProgressPct(null);
       setErrorMsg(err instanceof Error ? err.message : 'هەڵە لە پاشەکەوتکردنی کەنالەکان.');
     } finally {
       setBusy(false);
@@ -390,7 +509,7 @@ export function AdminImportPanel({
                     disabled={xtreamCategories.length === 0}
                     className="flex-1 min-w-0 min-h-[44px] px-3 rounded-xl bg-[#090B0E] border border-white/10 text-xs sm:text-sm text-white disabled:opacity-50 focus:border-[#E5A93B] focus:outline-none"
                   >
-                    <option value="">هەموو بەشەکان (یەکەم ٣٠٠ کەنال)</option>
+                    <option value="">هەموو بەشەکان (تا ٢٠٠,٠٠٠ کەنال)</option>
                     {xtreamCategories.map((cat) => (
                       <option key={cat.category_id} value={cat.category_id}>
                         {cat.category_name}
@@ -424,13 +543,29 @@ export function AdminImportPanel({
               </div>
             </div>
 
-            <button
-              type="submit"
-              disabled={busy || catsBusy}
-              className="w-full sm:w-auto min-h-[46px] px-6 rounded-xl bg-[#E5A93B] hover:bg-[#F0B84D] disabled:opacity-60 text-[#090B0E] font-bold text-sm transition-colors"
-            >
-              {busy ? 'پەیوەندیکردن و خوێندنەوەی کەنالەکان...' : 'هێنانی کەنالەکان لە Xtream'}
-            </button>
+            <div className="flex flex-wrap items-center gap-2.5">
+              <button
+                type="submit"
+                disabled={busy || catsBusy}
+                className="w-full sm:w-auto min-h-[46px] px-6 rounded-xl bg-[#E5A93B] hover:bg-[#F0B84D] disabled:opacity-60 text-[#090B0E] font-bold text-sm transition-colors"
+              >
+                {busy
+                  ? 'هێنانی هەموو کەنالەکان...'
+                  : 'هێنانی هەموو کەنالەکان (بۆ ١٠٠,٠٠٠+)'}
+              </button>
+              {busy && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    cancelImportRef.current = true;
+                  }}
+                  className="min-h-[46px] px-4 rounded-xl bg-red-500/15 hover:bg-red-500/25 border border-red-500/35 text-red-300 text-xs font-bold inline-flex items-center gap-1.5"
+                >
+                  <X className="w-4 h-4" />
+                  ڕاگرتن
+                </button>
+              )}
+            </div>
           </form>
         )}
 
@@ -492,13 +627,27 @@ export function AdminImportPanel({
                 className="w-full min-h-[44px] px-4 rounded-xl bg-[#090B0E] border border-white/10 text-sm text-white placeholder:text-neutral-600 focus:border-[#E5A93B] focus:outline-none"
               />
             </div>
-            <button
-              type="submit"
-              disabled={busy}
-              className="min-h-[44px] px-6 rounded-xl bg-[#E5A93B] hover:bg-[#F0B84D] disabled:opacity-60 text-[#090B0E] font-bold text-sm transition-colors"
-            >
-              {busy ? 'خوێندنەوەی لینک...' : 'خوێندنەوەی لینکی M3U'}
-            </button>
+            <div className="flex flex-wrap items-center gap-2.5">
+              <button
+                type="submit"
+                disabled={busy}
+                className="min-h-[44px] px-6 rounded-xl bg-[#E5A93B] hover:bg-[#F0B84D] disabled:opacity-60 text-[#090B0E] font-bold text-sm transition-colors"
+              >
+                {busy ? 'خوێندنەوەی لینک...' : 'هێنانی هەموو کەنالەکانی M3U'}
+              </button>
+              {busy && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    cancelImportRef.current = true;
+                  }}
+                  className="min-h-[44px] px-4 rounded-xl bg-red-500/15 hover:bg-red-500/25 border border-red-500/35 text-red-300 text-xs font-bold inline-flex items-center gap-1.5"
+                >
+                  <X className="w-4 h-4" />
+                  ڕاگرتن
+                </button>
+              )}
+            </div>
           </form>
         )}
 
@@ -522,6 +671,24 @@ export function AdminImportPanel({
           </div>
         )}
 
+        {progressText && (
+          <div className="space-y-2 rounded-xl bg-[#090B0E] border border-[#E5A93B]/30 px-4 py-3">
+            <div className="flex items-center justify-between gap-2 text-xs text-[#F0B84D] font-semibold">
+              <span>{progressText}</span>
+              {progressPct !== null && (
+                <span className="font-mono tabular-nums">{progressPct}%</span>
+              )}
+            </div>
+            {progressPct !== null && (
+              <div className="h-2 rounded-full bg-white/10 overflow-hidden">
+                <div
+                  className="h-full bg-[#E5A93B] transition-all duration-300"
+                  style={{ width: `${Math.max(4, Math.min(100, progressPct))}%` }}
+                />
+              </div>
+            )}
+          </div>
+        )}
         {errorMsg && (
           <p role="alert" className="text-xs text-red-400 bg-red-500/10 border border-red-500/20 rounded-xl px-4 py-2.5 leading-relaxed">
             {errorMsg}
@@ -539,7 +706,7 @@ export function AdminImportPanel({
         <div className="bg-[#111419] border border-[#E5A93B]/40 rounded-2xl overflow-hidden">
           <div className="p-4 border-b border-white/10 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
             <div className="text-sm font-bold text-white">
-              پێشبینینی کەنالەکان ({preview.length} دانە ·{' '}
+              پێشبینینی کەنالەکان ({preview.length.toLocaleString('en-US')} دانە ·{' '}
               {new Set(preview.map((p) => p.category)).size} کۆمەڵە — خۆکار دروست دەبن)
             </div>
             <button
@@ -554,7 +721,7 @@ export function AdminImportPanel({
           </div>
 
           <div className="max-h-72 overflow-y-auto divide-y divide-white/6">
-            {preview.slice(0, 40).map((item, idx) => (
+            {preview.slice(0, 50).map((item, idx) => (
               <div key={`${item.streamUrl}-${idx}`} className="px-4 py-2.5 flex items-center gap-3">
                 <ChannelLogo
                   title={item.title}

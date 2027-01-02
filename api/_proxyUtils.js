@@ -110,6 +110,28 @@ export function setCachedPlaylist(key, body, directSegments) {
   pruneCache(playlistCache, PLAYLIST_CACHE_MAX);
 }
 
+const CATALOG_CACHE_MAX = 2;
+const CATALOG_CACHE_TTL_MS = 3 * 60 * 1000;
+const catalogCache = new Map();
+
+export function getCachedCatalog(key) {
+  const entry = catalogCache.get(key);
+  if (!entry) return null;
+  if (Date.now() > entry.expiresAt) {
+    catalogCache.delete(key);
+    return null;
+  }
+  return entry.value;
+}
+
+export function setCachedCatalog(key, value) {
+  catalogCache.set(key, {
+    value,
+    expiresAt: Date.now() + CATALOG_CACHE_TTL_MS,
+  });
+  pruneCache(catalogCache, CATALOG_CACHE_MAX);
+}
+
 function getCachedRedirect(url) {
   const entry = redirectCache.get(url);
   if (!entry) return null;
@@ -250,7 +272,7 @@ export async function safeFetchText(url, maxBytes = 16 * 1024 * 1024, timeoutMs 
 
 export function compactXtreamStreams(items, options = {}) {
   if (!Array.isArray(items)) {
-    return { data: [], totalCount: 0, filteredCount: 0, truncated: false };
+    return { data: [], totalCount: 0, filteredCount: 0, offset: 0, nextOffset: 0, truncated: false };
   }
   const search = typeof options.search === 'string' ? options.search.trim().toLowerCase() : '';
   const categoryId =
@@ -258,7 +280,8 @@ export function compactXtreamStreams(items, options = {}) {
   const categoryName =
     typeof options.categoryName === 'string' ? options.categoryName.trim() : '';
   const categoryMap = options.categoryMap instanceof Map ? options.categoryMap : null;
-  const maxItems = Math.max(1, Math.min(1000, Number(options.limit) || 300));
+  const maxItems = Math.max(1, Math.min(5000, Number(options.limit) || 2000));
+  const offset = Math.max(0, Math.floor(Number(options.offset) || 0));
   const totalCount = items.length;
 
   const matched = [];
@@ -282,8 +305,7 @@ export function compactXtreamStreams(items, options = {}) {
     ) {
       continue;
     }
-    filteredCount++;
-    if (matched.length < maxItems) {
+    if (filteredCount >= offset && matched.length < maxItems) {
       const icon = typeof raw.stream_icon === 'string' ? raw.stream_icon.trim() : '';
       matched.push({
         stream_id: streamId,
@@ -293,18 +315,23 @@ export function compactXtreamStreams(items, options = {}) {
         category_name: mappedCatName.slice(0, 80),
       });
     }
+    filteredCount++;
   }
+  const nextOffset = offset + matched.length;
   return {
     data: matched,
     totalCount,
     filteredCount,
-    truncated: filteredCount > matched.length,
+    offset,
+    nextOffset,
+    truncated: nextOffset < filteredCount,
   };
 }
 
 export function filterCompactM3u(content, options = {}) {
   const search = typeof options.search === 'string' ? options.search.trim().toLowerCase() : '';
-  const maxItems = Math.max(1, Math.min(1000, Number(options.limit) || 300));
+  const maxItems = Math.max(1, Math.min(5000, Number(options.limit) || 2000));
+  const offset = Math.max(0, Math.floor(Number(options.offset) || 0));
   const lines = String(content || '').split(/\r?\n/);
   const output = ['#EXTM3U'];
   let pendingExtinf = '';
@@ -327,21 +354,24 @@ export function filterCompactM3u(content, options = {}) {
         pendingExtinf.toLowerCase().includes(search) ||
         line.toLowerCase().includes(search);
       if (matches) {
-        matchedCount++;
-        if (includedCount < maxItems) {
+        if (matchedCount >= offset && includedCount < maxItems) {
           if (pendingExtinf) output.push(pendingExtinf);
           output.push(line);
           includedCount++;
         }
+        matchedCount++;
       }
       pendingExtinf = '';
     }
   }
+  const nextOffset = offset + includedCount;
   return {
     content: output.join('\n'),
     totalCount,
     filteredCount: matchedCount,
-    truncated: matchedCount > includedCount,
+    offset,
+    nextOffset,
+    truncated: nextOffset < matchedCount,
   };
 }
 

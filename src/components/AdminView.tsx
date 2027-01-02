@@ -5,6 +5,7 @@ import {
   Lock,
   LogOut,
   Plus,
+  Search,
   Trash2,
   Tv,
   Upload,
@@ -13,6 +14,7 @@ import {
 import { type FormEvent, useEffect, useMemo, useState } from 'react';
 import firebaseConfig from '../../firebase-applet-config.json';
 import {
+  deleteAllChannelPacks,
   deleteChannelsByIds,
   removeChannel,
   removeMediaItem,
@@ -22,6 +24,7 @@ import {
   subscribeAdminDevices,
   subscribeAdminPresence,
 } from '../services/iptvStore';
+import { getMaxChannelNumber } from '../utils/channelPacker';
 import {
   type ActivationCode,
   ADMIN_EMAIL,
@@ -44,6 +47,7 @@ interface AdminViewProps {
   user: User | null;
   authReady: boolean;
   channels: Channel[];
+  channelPackIds: string[];
   groups: ChannelGroup[];
   media: MediaItem[];
   onSignIn: () => Promise<void>;
@@ -56,6 +60,7 @@ export function AdminView({
   user,
   authReady,
   channels,
+  channelPackIds,
   groups,
   media,
   onSignIn,
@@ -90,6 +95,8 @@ export function AdminView({
 
   const [clearBusy, setClearBusy] = useState(false);
   const [confirmClearAll, setConfirmClearAll] = useState(false);
+  const [chSearch, setChSearch] = useState('');
+  const [chVisibleLimit, setChVisibleLimit] = useState(100);
   const [authBusy, setAuthBusy] = useState(false);
   const [authError, setAuthError] = useState<string | null>(null);
   const [unauthorizedHost, setUnauthorizedHost] = useState<string | null>(null);
@@ -111,6 +118,22 @@ export function AdminView({
     }
     return list;
   }, [groups]);
+
+  const filteredAdminChannels = useMemo(() => {
+    const q = chSearch.trim().toLowerCase();
+    if (!q) return channels;
+    return channels.filter(
+      (ch) =>
+        ch.title.toLowerCase().includes(q) ||
+        ch.category.toLowerCase().includes(q) ||
+        String(ch.channelNumber).includes(q)
+    );
+  }, [channels, chSearch]);
+
+  const visibleAdminChannels = useMemo(
+    () => filteredAdminChannels.slice(0, chVisibleLimit),
+    [filteredAdminChannels, chVisibleLimit]
+  );
 
   const handleSignInClick = async () => {
     setAuthError(null);
@@ -238,7 +261,7 @@ export function AdminView({
       setChFeedback('تکایە ناوی کەنال و لینکی پەخش بنووسە.');
       return;
     }
-    const nextNum = channels.length ? Math.max(...channels.map((c) => c.channelNumber)) + 1 : 1;
+    const nextNum = channels.length ? getMaxChannelNumber(channels) + 1 : 1;
     try {
       await saveChannel({
         title: chTitle,
@@ -314,12 +337,22 @@ export function AdminView({
   };
 
   const handleClearAllChannels = async () => {
-    if (!channels.length) return;
+    if (!channels.length && !channelPackIds.length) return;
     setClearBusy(true);
     try {
-      const count = await deleteChannelsByIds(channels.map((c) => c.id));
+      const individualIds = channels
+        .filter((c) => !c.id.includes('__'))
+        .map((c) => c.id);
+      const deletedIndividual = individualIds.length
+        ? await deleteChannelsByIds(individualIds)
+        : 0;
+      const deletedPacks = channelPackIds.length
+        ? await deleteAllChannelPacks(channelPackIds)
+        : 0;
       setConfirmClearAll(false);
-      setChFeedback(`${count} کەنال بە سەرکەوتوویی سڕانەوە.`);
+      setChFeedback(
+        `${deletedIndividual} کەنالی تاک و ${deletedPacks} پاکێت (کۆی ${channels.length.toLocaleString('en-US')} کەنال) بە سەرکەوتوویی سڕانەوە.`
+      );
     } catch (err) {
       setChFeedback(err instanceof Error ? err.message : 'هەڵە لە سڕینەوەی کەنالەکان');
     } finally {
@@ -345,7 +378,7 @@ export function AdminView({
         </div>
 
         <div className="flex items-center gap-2.5 shrink-0 flex-wrap">
-          {channels.length > 0 && !confirmClearAll && (
+          {(channels.length > 0 || channelPackIds.length > 0) && !confirmClearAll && (
             <button
               type="button"
               onClick={() => setConfirmClearAll(true)}
@@ -363,7 +396,7 @@ export function AdminView({
                 onClick={() => void handleClearAllChannels()}
                 className="min-h-[42px] px-4 rounded-xl bg-red-600 hover:bg-red-500 text-xs font-bold text-white whitespace-nowrap transition-colors"
               >
-                {clearBusy ? 'دەسڕدرێتەوە...' : `دڵنیایت؟ (${channels.length})`}
+                {clearBusy ? 'دەسڕدرێتەوە...' : `دڵنیایت؟ (${channels.length.toLocaleString('en-US')})`}
               </button>
               <button
                 type="button"
@@ -443,9 +476,13 @@ export function AdminView({
             <div className="bg-[#111419] border border-white/10 rounded-2xl p-5 space-y-1.5">
               <div className="text-xs text-neutral-400">کەنالە پاشەکەوتکراوەکان</div>
               <div className="text-3xl font-extrabold font-mono tabular-nums text-white">
-                {channels.length}
+                {channels.length.toLocaleString('en-US')}
               </div>
-              <div className="text-xs text-neutral-400">هاوکاتکراو لەگەڵ هەموو ئامێرەکان</div>
+              <div className="text-xs text-neutral-400">
+                {channelPackIds.length > 0
+                  ? `${channelPackIds.length} پاکێتی خێرا (پشتیوانی ١٠٠,٠٠٠+)`
+                  : 'هاوکاتکراو لەگەڵ هەموو ئامێرەکان'}
+              </div>
             </div>
 
             <div className="bg-[#111419] border border-white/10 rounded-2xl p-5 space-y-1.5">
@@ -553,38 +590,85 @@ export function AdminView({
             {chFeedback && <p className="text-xs text-[#F0B84D]">{chFeedback}</p>}
           </form>
 
-          <div className="bg-[#111419] border border-white/10 rounded-2xl divide-y divide-neutral-200/6 overflow-hidden">
-            {channels.length === 0 ? (
-              <div className="px-4 py-10 text-center text-xs text-neutral-400">
-                هیچ کەنالێک نییە. لە سەرەوە یان لە بەشی هاوردەکردن کەنالەکانت زیاد بکە.
+          <div className="bg-[#111419] border border-white/10 rounded-2xl overflow-hidden">
+            <div className="p-4 border-b border-white/10 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              <div className="relative flex-1 max-w-md">
+                <Search className="w-4 h-4 text-neutral-500 absolute right-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+                <input
+                  type="search"
+                  value={chSearch}
+                  onChange={(e) => {
+                    setChSearch(e.target.value);
+                    setChVisibleLimit(100);
+                  }}
+                  placeholder="گەڕان لە ناو کەنالەکان..."
+                  className="w-full min-h-[42px] pr-10 pl-3.5 rounded-xl bg-[#090B0E] border border-white/10 text-sm text-white placeholder:text-neutral-600 focus:border-[#E5A93B] focus:outline-none"
+                />
               </div>
-            ) : (
-              channels.map((ch) => (
-                <div key={ch.id} className="px-4 py-3 flex items-center justify-between gap-3">
-                  <div className="flex items-center gap-3 min-w-0">
-                    <ChannelLogo
-                      title={ch.title}
-                      logoUrl={ch.logoUrl}
-                      category={ch.category}
-                      size="sm"
-                    />
-                    <div className="min-w-0">
-                      <div className="text-sm font-bold text-white truncate">{ch.title}</div>
-                      <div className="text-xs text-neutral-400 truncate">
-                        {ch.category} · <span className="font-mono">{ch.quality}</span> · {ch.sourceType}
-                      </div>
-                    </div>
-                  </div>
-                  <button
-                    type="button"
-                    onClick={() => void removeChannel(ch.id)}
-                    aria-label={`سڕینەوەی ${ch.title}`}
-                    className="min-w-[40px] min-h-[40px] rounded-lg bg-white/5 hover:bg-red-500/20 text-neutral-400 hover:text-red-400 flex items-center justify-center shrink-0"
-                  >
-                    <Trash2 className="w-4 h-4" />
-                  </button>
+              <span className="text-xs font-mono tabular-nums text-neutral-400 shrink-0">
+                {visibleAdminChannels.length.toLocaleString('en-US')} /{' '}
+                {filteredAdminChannels.length.toLocaleString('en-US')}
+              </span>
+            </div>
+
+            <div className="divide-y divide-neutral-200/6">
+              {channels.length === 0 ? (
+                <div className="px-4 py-10 text-center text-xs text-neutral-400">
+                  هیچ کەنالێک نییە. لە سەرەوە یان لە بەشی هاوردەکردن کەنالەکانت زیاد بکە.
                 </div>
-              ))
+              ) : filteredAdminChannels.length === 0 ? (
+                <div className="px-4 py-8 text-center text-xs text-neutral-400">
+                  هیچ کەنالێک بەم ناوە نەدۆزرایەوە.
+                </div>
+              ) : (
+                visibleAdminChannels.map((ch) => {
+                  const isPacked = ch.id.includes('__');
+                  return (
+                    <div key={ch.id} className="px-4 py-3 flex items-center justify-between gap-3">
+                      <div className="flex items-center gap-3 min-w-0">
+                        <ChannelLogo
+                          title={ch.title}
+                          logoUrl={ch.logoUrl}
+                          category={ch.category}
+                          size="sm"
+                        />
+                        <div className="min-w-0">
+                          <div className="text-sm font-bold text-white truncate">{ch.title}</div>
+                          <div className="text-xs text-neutral-400 truncate">
+                            {ch.category} · <span className="font-mono">{ch.quality}</span> · {ch.sourceType}
+                          </div>
+                        </div>
+                      </div>
+                      {isPacked ? (
+                        <span className="px-2.5 py-1 rounded-lg bg-[#E5A93B]/12 text-[#F0B84D] text-[11px] font-semibold shrink-0">
+                          پاکێت
+                        </span>
+                      ) : (
+                        <button
+                          type="button"
+                          onClick={() => void removeChannel(ch.id)}
+                          aria-label={`سڕینەوەی ${ch.title}`}
+                          className="min-w-[40px] min-h-[40px] rounded-lg bg-white/5 hover:bg-red-500/20 text-neutral-400 hover:text-red-400 flex items-center justify-center shrink-0"
+                        >
+                          <Trash2 className="w-4 h-4" />
+                        </button>
+                      )}
+                    </div>
+                  );
+                })
+              )}
+            </div>
+
+            {filteredAdminChannels.length > chVisibleLimit && (
+              <div className="p-4 border-t border-white/10 flex justify-center">
+                <button
+                  type="button"
+                  onClick={() => setChVisibleLimit((n) => n + 150)}
+                  className="min-h-[42px] px-5 rounded-xl bg-[#171B22] hover:bg-[#222731] border border-white/12 text-xs font-semibold text-neutral-100"
+                >
+                  پیشاندانی زیاتر ({(filteredAdminChannels.length - chVisibleLimit).toLocaleString('en-US')} ماوە)
+                </button>
+              </div>
             )}
           </div>
         </div>
@@ -596,9 +680,7 @@ export function AdminView({
       {/* Import Sources (Xtream, Forever, M3U URL, M3U File) */}
       {activeTab === 'import' && (
         <AdminImportPanel
-          nextChannelNumber={
-            channels.length ? Math.max(...channels.map((c) => c.channelNumber)) + 1 : 1
-          }
+          nextChannelNumber={channels.length ? getMaxChannelNumber(channels) + 1 : 1}
           groups={groups}
           onImported={() => {
             setActiveTab('channels');

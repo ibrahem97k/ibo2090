@@ -30,6 +30,7 @@ import {
   removePresence,
   saveDevicePref,
   subscribeChannelGroups,
+  subscribeChannelPacks,
   subscribeChannels,
   subscribeDeviceRecord,
   subscribeMedia,
@@ -108,7 +109,9 @@ export default function App() {
   const sessionIdRef = useRef<string>(getOrCreateSessionId());
   const deviceTypeRef = useRef(detectDeviceType(typeof navigator !== 'undefined' ? navigator.userAgent : ''));
 
-  const [rawChannels, setRawChannels] = useState<Channel[]>([]);
+  const [individualChannels, setIndividualChannels] = useState<Channel[]>([]);
+  const [packedChannels, setPackedChannels] = useState<Channel[]>([]);
+  const [channelPackIds, setChannelPackIds] = useState<string[]>([]);
   const [channelGroups, setChannelGroups] = useState<ChannelGroup[]>([]);
   const [unlockedGroupIds, setUnlockedGroupIds] = useState<Set<string>>(() => {
     try {
@@ -143,6 +146,16 @@ export default function App() {
     const id = window.setInterval(() => setNowMs(Date.now()), 30000);
     return () => window.clearInterval(id);
   }, []);
+
+  const rawChannels = useMemo(
+    () =>
+      individualChannels.length === 0
+        ? packedChannels
+        : packedChannels.length === 0
+          ? individualChannels
+          : [...individualChannels, ...packedChannels],
+    [individualChannels, packedChannels]
+  );
 
   // Ordered channels per device
   const orderedChannels = useMemo(
@@ -201,7 +214,7 @@ export default function App() {
       const userChannels = cloudChannels.filter(
         (ch) => !LEGACY_SEED_CHANNEL_IDS.has(ch.id)
       );
-      setRawChannels(userChannels);
+      setIndividualChannels(userChannels);
 
       const isAdmin =
         user?.email && user.email.toLowerCase() === ADMIN_EMAIL.toLowerCase();
@@ -218,6 +231,10 @@ export default function App() {
         }
       }
     });
+    const unsubPacks = subscribeChannelPacks((unpacked, packIds) => {
+      setPackedChannels(unpacked);
+      setChannelPackIds(packIds);
+    });
     const unsubGroups = subscribeChannelGroups((cloudGroups) => {
       setChannelGroups(cloudGroups);
     });
@@ -231,6 +248,7 @@ export default function App() {
     });
     return () => {
       unsubChannels();
+      unsubPacks();
       unsubGroups();
       unsubMedia();
       unsubDevice();
@@ -568,6 +586,7 @@ export default function App() {
                 user={user}
                 authReady={authReady}
                 channels={orderedChannels}
+                channelPackIds={channelPackIds}
                 groups={channelGroups}
                 media={mediaItems}
                 onSignIn={async () => {

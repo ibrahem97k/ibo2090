@@ -40,7 +40,7 @@ service cloud.firestore {
           'sourceType', 'country', 'isActive', 'orderIndex', 'createdAt', 'updatedAt'
         ]) &&
         data.title is string && data.title.size() >= 1 && data.title.size() <= 120 &&
-        data.channelNumber is int && data.channelNumber >= 1 && data.channelNumber <= 9999 &&
+        data.channelNumber is int && data.channelNumber >= 1 && data.channelNumber <= 999999 &&
         data.streamUrl is string && data.streamUrl.size() >= 4 && data.streamUrl.size() <= 1000 &&
         (!('logoUrl' in data) || (data.logoUrl is string && data.logoUrl.size() <= 1000)) &&
         data.category is string && data.category.size() >= 1 && data.category.size() <= 60 &&
@@ -48,7 +48,7 @@ service cloud.firestore {
         data.sourceType in ['manual', 'm3u', 'xtream', 'forever'] &&
         (!('country' in data) || (data.country is string && data.country.size() <= 40)) &&
         data.isActive is bool &&
-        data.orderIndex is int && data.orderIndex >= 0 && data.orderIndex <= 9999 &&
+        data.orderIndex is int && data.orderIndex >= 0 && data.orderIndex <= 999999 &&
         data.createdAt is timestamp &&
         data.updatedAt is timestamp;
     }
@@ -139,7 +139,7 @@ service cloud.firestore {
         (!('username' in data) || (data.username is string && data.username.size() <= 160)) &&
         (!('password' in data) || (data.password is string && data.password.size() <= 200)) &&
         (!('foreverCode' in data) || (data.foreverCode is string && data.foreverCode.size() <= 160)) &&
-        data.importedCount is int && data.importedCount >= 0 && data.importedCount <= 5000 &&
+        data.importedCount is int && data.importedCount >= 0 && data.importedCount <= 250000 &&
         data.createdAt is timestamp &&
         data.updatedAt is timestamp;
     }
@@ -168,6 +168,22 @@ service cloud.firestore {
           'passwordHash' in data && data.passwordHash.size() >= 32
         )) &&
         data.orderIndex is int && data.orderIndex >= 0 && data.orderIndex <= 9999 &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidChannelPack(data) {
+      return data.keys().hasAll([
+          'sourceType', 'packIndex', 'count', 'isActive', 'payload', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'sourceType', 'packIndex', 'count', 'isActive', 'payload', 'createdAt', 'updatedAt'
+        ]) &&
+        data.sourceType in ['manual', 'm3u', 'xtream', 'forever'] &&
+        data.packIndex is int && data.packIndex >= 0 && data.packIndex <= 9999 &&
+        data.count is int && data.count >= 1 && data.count <= 5000 &&
+        data.isActive is bool &&
+        data.payload is string && data.payload.size() >= 2 && data.payload.size() <= 900000 &&
         data.createdAt is timestamp &&
         data.updatedAt is timestamp;
     }
@@ -317,6 +333,21 @@ service cloud.firestore {
           'name', 'isLocked', 'passwordSalt', 'passwordHash', 'orderIndex', 'updatedAt'
         ]);
       allow delete: if isAdmin() && isValidId(groupId);
+    }
+
+    // Packed Channel Bundles (supports 100,000+ channels efficiently under Firestore limits)
+    match /channelPacks/{packId} {
+      allow get: if isValidId(packId);
+      allow list: if resource.data.isActive == true || isAdmin();
+      allow create: if isAdmin() && isValidId(packId) && isValidChannelPack(incoming()) &&
+        incoming().createdAt == request.time && incoming().updatedAt == request.time;
+      allow update: if isAdmin() && isValidId(packId) && isValidChannelPack(incoming()) &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        incoming().diff(existing()).affectedKeys().hasOnly([
+          'sourceType', 'packIndex', 'count', 'isActive', 'payload', 'updatedAt'
+        ]);
+      allow delete: if isAdmin() && isValidId(packId);
     }
 
     // Admin allowlist docs

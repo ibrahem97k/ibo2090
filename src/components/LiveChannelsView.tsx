@@ -128,10 +128,12 @@ export function LiveChannelsView({
     channelIndexMap,
   ]);
 
-  const isFiltering =
-    searchQuery.trim().length > 0 || showFavoritesOnly || selectedCategory !== 'هەمووی';
-  const visibleChannels = isFiltering ? filtered : filtered.slice(0, visibleLimit);
-  const hasMore = !isFiltering && filtered.length > visibleLimit;
+  useEffect(() => {
+    setVisibleLimit(INITIAL_VISIBLE_COUNT);
+  }, [selectedCategory, searchQuery, showFavoritesOnly]);
+
+  const visibleChannels = filtered.slice(0, visibleLimit);
+  const hasMore = filtered.length > visibleLimit;
 
   const unlockedChannels = useMemo(
     () =>
@@ -178,7 +180,7 @@ export function LiveChannelsView({
                     <span className="text-neutral-500" aria-hidden="true">
                       ·
                     </span>
-                    <span className="tabular-nums">{channels.length} کەنال بەردەستە</span>
+                    <span className="tabular-nums">{channels.length.toLocaleString('en-US')} کەنال بەردەستە</span>
                   </span>
                   <span className="inline-flex items-center gap-2 whitespace-nowrap">
                     <span className="hidden sm:inline text-neutral-500" aria-hidden="true">
@@ -504,7 +506,7 @@ export function LiveChannelsView({
                 onClick={() => setVisibleLimit((n) => n + 120)}
                 className="min-h-[44px] px-6 rounded-xl bg-[#111419] hover:bg-[#171B22] border border-white/12 text-neutral-100 text-sm font-semibold transition-colors whitespace-nowrap"
               >
-                پیشاندانی زیاتر ({filtered.length - visibleLimit} کەنالی ماوە)
+                پیشاندانی زیاتر ({(filtered.length - visibleLimit).toLocaleString('en-US')} کەنالی ماوە)
               </button>
             </div>
           )}

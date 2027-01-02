@@ -252,6 +252,27 @@ export async function safeFetchText(
   }
 }
 
+const catalogCache = new Map<string, { value: unknown; expiresAt: number }>();
+
+function getCachedCatalog(key: string): unknown {
+  const entry = catalogCache.get(key);
+  if (!entry) return null;
+  if (Date.now() > entry.expiresAt) {
+    catalogCache.delete(key);
+    return null;
+  }
+  return entry.value;
+}
+
+function setCachedCatalog(key: string, value: unknown): void {
+  catalogCache.set(key, { value, expiresAt: Date.now() + 3 * 60 * 1000 });
+  while (catalogCache.size > 2) {
+    const firstKey = catalogCache.keys().next().value;
+    if (firstKey === undefined) break;
+    catalogCache.delete(firstKey);
+  }
+}
+
 export function compactXtreamStreams(
   items: unknown,
   options: {
@@ -260,16 +281,18 @@ export function compactXtreamStreams(
     categoryName?: string;
     categoryMap?: Map<string, string> | null;
     limit?: number;
+    offset?: number;
   } = {}
 ) {
   if (!Array.isArray(items)) {
-    return { data: [], totalCount: 0, filteredCount: 0, truncated: false };
+    return { data: [], totalCount: 0, filteredCount: 0, offset: 0, nextOffset: 0, truncated: false };
   }
   const search = typeof options.search === 'string' ? options.search.trim().toLowerCase() : '';
   const categoryId = typeof options.categoryId === 'string' ? options.categoryId.trim() : '';
   const categoryName = typeof options.categoryName === 'string' ? options.categoryName.trim() : '';
   const categoryMap = options.categoryMap instanceof Map ? options.categoryMap : null;
-  const maxItems = Math.max(1, Math.min(1000, Number(options.limit) || 300));
+  const maxItems = Math.max(1, Math.min(5000, Number(options.limit) || 2000));
+  const offset = Math.max(0, Math.floor(Number(options.offset) || 0));
   const totalCount = items.length;
 
   const matched: Array<{
@@ -300,8 +323,7 @@ export function compactXtreamStreams(
     ) {
       continue;
     }
-    filteredCount++;
-    if (matched.length < maxItems) {
+    if (filteredCount >= offset && matched.length < maxItems) {
       const icon = typeof raw.stream_icon === 'string' ? raw.stream_icon.trim() : '';
       matched.push({
         stream_id: streamId,
@@ -311,22 +333,27 @@ export function compactXtreamStreams(
         category_name: mappedCatName.slice(0, 80),
       });
     }
+    filteredCount++;
   }
 
+  const nextOffset = offset + matched.length;
   return {
     data: matched,
     totalCount,
     filteredCount,
-    truncated: filteredCount > matched.length,
+    offset,
+    nextOffset,
+    truncated: nextOffset < filteredCount,
   };
 }
 
 export function filterCompactM3u(
   content: string,
-  options: { search?: string; limit?: number } = {}
+  options: { search?: string; limit?: number; offset?: number } = {}
 ) {
   const search = typeof options.search === 'string' ? options.search.trim().toLowerCase() : '';
-  const maxItems = Math.max(1, Math.min(1000, Number(options.limit) || 300));
+  const maxItems = Math.max(1, Math.min(5000, Number(options.limit) || 2000));
+  const offset = Math.max(0, Math.floor(Number(options.offset) || 0));
   const lines = String(content || '').split(/\r?\n/);
   const output = ['#EXTM3U'];
   let pendingExtinf = '';
@@ -349,22 +376,25 @@ export function filterCompactM3u(
         pendingExtinf.toLowerCase().includes(search) ||
         line.toLowerCase().includes(search);
       if (matches) {
-        matchedCount++;
-        if (includedCount < maxItems) {
+        if (matchedCount >= offset && includedCount < maxItems) {
           if (pendingExtinf) output.push(pendingExtinf);
           output.push(line);
           includedCount++;
         }
+        matchedCount++;
       }
       pendingExtinf = '';
     }
   }
 
+  const nextOffset = offset + includedCount;
   return {
     content: output.join('\n'),
     totalCount,
     filteredCount: matchedCount,
-    truncated: matchedCount > includedCount,
+    offset,
+    nextOffset,
+    truncated: nextOffset < matchedCount,
   };
 }
 
@@ -418,14 +448,20 @@ export async function handleM3uProxy(req: ProxyRequest, res: ProxyResponse): Pro
     const body = await readJsonBody(req);
     const url = typeof body.url === 'string' ? body.url : '';
     const search = typeof body.search === 'string' ? body.search.trim() : '';
-    const limit = Number(body.limit) || 300;
+    const limit = Number(body.limit) || 2000;
+    const offset = Math.max(0, Math.floor(Number(body.offset) || 0));
     if (!url || url.length > 2000) {
       sendJson(res, 400, { error: 'تکایە لینکی M3U بنووسە' });
       return;
     }
     const validated = await validateExternalUrl(url);
-    const rawContent = await safeFetchText(validated.toString(), 40 * 1024 * 1024, 35000);
-    sendJson(res, 200, filterCompactM3u(rawContent, { search, limit }));
+    const cacheKey = `m3u:${validated.toString()}`;
+    let rawContent = getCachedCatalog(cacheKey);
+    if (typeof rawContent !== 'string') {
+      rawContent = await safeFetchText(validated.toString(), 80 * 1024 * 1024, 50000);
+      setCachedCatalog(cacheKey, rawContent);
+    }
+    sendJson(res, 200, filterCompactM3u(rawContent as string, { search, limit, offset }));
   } catch (err) {
     const message = err instanceof Error ? err.message : 'هەڵەیەک لە خوێندنەوەی لینکی M3U ڕوویدا';
     sendJson(res, 400, { error: message });
@@ -442,7 +478,8 @@ export async function handleXtreamProxy(req: ProxyRequest, res: ProxyResponse): 
     const categoryId = typeof body.categoryId === 'string' ? body.categoryId.trim() : '';
     const categoryName = typeof body.categoryName === 'string' ? body.categoryName.trim() : '';
     const search = typeof body.search === 'string' ? body.search.trim() : '';
-    const limit = Number(body.limit) || 300;
+    const limit = Number(body.limit) || 2000;
+    const offset = Math.max(0, Math.floor(Number(body.offset) || 0));
 
     if (!serverUrl || !username || !password) {
       sendJson(res, 400, { error: 'سێرڤەر و ناوی بەکارهێنەر و وشەی نهێنی پێویستن' });
@@ -469,48 +506,60 @@ export async function handleXtreamProxy(req: ProxyRequest, res: ProxyResponse): 
     const validated = await validateExternalUrl(apiUrl.toString());
 
     if (safeAction === 'get_live_streams') {
-      const categoryMap = new Map<string, string>();
-      let categoriesPromise: Promise<unknown> = Promise.resolve(null);
-      if (!categoryName) {
-        const catUrl = new URL(`${cleanBase}/player_api.php`);
-        catUrl.searchParams.set('username', username.trim());
-        catUrl.searchParams.set('password', password.trim());
-        catUrl.searchParams.set('action', 'get_live_categories');
-        categoriesPromise = validateExternalUrl(catUrl.toString())
-          .then((v) => safeFetchText(v.toString(), 4 * 1024 * 1024, 15000))
-          .then((text) => JSON.parse(text) as unknown)
-          .catch(() => null);
-      }
-      const [raw, catsParsed] = await Promise.all([
-        safeFetchText(validated.toString(), 64 * 1024 * 1024, 35000),
-        categoriesPromise,
-      ]);
-      if (Array.isArray(catsParsed)) {
-        for (const c of catsParsed) {
-          if (
-            c &&
-            typeof c === 'object' &&
-            (c as Record<string, unknown>).category_id !== undefined
-          ) {
-            const rec = c as Record<string, unknown>;
-            categoryMap.set(
-              String(rec.category_id),
-              String(rec.category_name ?? rec.category_id).trim().slice(0, 80)
-            );
+      const cacheKey = `xtream:${validated.toString()}`;
+      let cached = getCachedCatalog(cacheKey) as {
+        parsed: unknown;
+        categoryMap: Map<string, string>;
+      } | null;
+      if (!cached) {
+        const categoryMap = new Map<string, string>();
+        let categoriesPromise: Promise<unknown> = Promise.resolve(null);
+        if (!categoryName) {
+          const catUrl = new URL(`${cleanBase}/player_api.php`);
+          catUrl.searchParams.set('username', username.trim());
+          catUrl.searchParams.set('password', password.trim());
+          catUrl.searchParams.set('action', 'get_live_categories');
+          categoriesPromise = validateExternalUrl(catUrl.toString())
+            .then((v) => safeFetchText(v.toString(), 6 * 1024 * 1024, 20000))
+            .then((text) => JSON.parse(text) as unknown)
+            .catch(() => null);
+        }
+        const [raw, catsParsed] = await Promise.all([
+          safeFetchText(validated.toString(), 96 * 1024 * 1024, 50000),
+          categoriesPromise,
+        ]);
+        if (Array.isArray(catsParsed)) {
+          for (const c of catsParsed) {
+            if (
+              c &&
+              typeof c === 'object' &&
+              (c as Record<string, unknown>).category_id !== undefined
+            ) {
+              const rec = c as Record<string, unknown>;
+              categoryMap.set(
+                String(rec.category_id),
+                String(rec.category_name ?? rec.category_id).trim().slice(0, 80)
+              );
+            }
           }
         }
+        const parsed = JSON.parse(raw) as unknown;
+        cached = { parsed, categoryMap };
+        if (Array.isArray(parsed)) {
+          setCachedCatalog(cacheKey, cached);
+        }
       }
-      const parsed = JSON.parse(raw) as unknown;
-      const compacted = compactXtreamStreams(parsed, {
+      const compacted = compactXtreamStreams(cached.parsed, {
         search,
         categoryId,
         categoryName,
-        categoryMap,
+        categoryMap: cached.categoryMap,
         limit,
+        offset,
       });
       sendJson(res, 200, {
         ...compacted,
-        categories: Array.from(categoryMap.entries()).map(([category_id, category_name]) => ({
+        categories: Array.from(cached.categoryMap.entries()).map(([category_id, category_name]) => ({
           category_id,
           category_name,
         })),
@@ -518,7 +567,7 @@ export async function handleXtreamProxy(req: ProxyRequest, res: ProxyResponse): 
       return;
     }
 
-    const raw = await safeFetchText(validated.toString(), 64 * 1024 * 1024, 35000);
+    const raw = await safeFetchText(validated.toString(), 96 * 1024 * 1024, 50000);
     const parsed = JSON.parse(raw) as unknown;
 
     if (safeAction === 'get_live_categories') {

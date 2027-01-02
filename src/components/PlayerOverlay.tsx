@@ -18,7 +18,6 @@ import {
 } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { Channel, Episode, MediaItem, MultiViewLayout } from '../types';
-import { CHANNEL_CATEGORIES } from '../types';
 import {
   formatCategoryLabel,
   formatChannelNumber,
@@ -127,8 +126,17 @@ export function PlayerOverlay({
     : '';
 
   const availableCategories = useMemo(() => {
-    const present = new Set(channels.map((c) => formatCategoryLabel(c.category)));
-    return CHANNEL_CATEGORIES.filter((cat) => cat === 'هەمووی' || present.has(cat));
+    const seen = new Set<string>();
+    const list: string[] = ['هەمووی'];
+    for (const c of channels) {
+      const label = formatCategoryLabel(c.category);
+      const key = label.toLowerCase();
+      if (label && label !== 'هەمووی' && !seen.has(key)) {
+        seen.add(key);
+        list.push(label);
+      }
+    }
+    return list;
   }, [channels]);
 
   const channelIndexMap = useMemo(() => {
@@ -152,6 +160,11 @@ export function PlayerOverlay({
     });
   }, [channels, selectedCategory, searchQuery, channelIndexMap]);
 
+  const guideVisibleChannels = useMemo(
+    () => filteredChannels.slice(0, 120),
+    [filteredChannels]
+  );
+
   // Keep media info bar visible briefly on episode change
   useEffect(() => {
     if (isLiveMode) return;
@@ -166,14 +179,14 @@ export function PlayerOverlay({
   useEffect(() => {
     if (!guideOpen || !isLiveMode) return;
     if (currentSlotChannel) {
-      const idx = filteredChannels.findIndex((c) => c.id === currentSlotChannel.id);
+      const idx = guideVisibleChannels.findIndex((c) => c.id === currentSlotChannel.id);
       if (idx >= 0) {
         setHighlightedIndex(idx);
         return;
       }
     }
     setHighlightedIndex(0);
-  }, [guideOpen, isLiveMode, selectedCategory, searchQuery, filteredChannels, currentSlotChannel]);
+  }, [guideOpen, isLiveMode, selectedCategory, searchQuery, guideVisibleChannels, currentSlotChannel]);
 
   // Scroll highlighted row into view in channel list
   useEffect(() => {
@@ -475,7 +488,7 @@ export function PlayerOverlay({
           setGuideOpen(true);
           setInfoVisible(true);
         } else if (isLiveMode) {
-          const targetChannel = filteredChannels[highlightedIndex];
+          const targetChannel = guideVisibleChannels[highlightedIndex];
           if (targetChannel) {
             loadChannelIntoActiveSlot(targetChannel);
           }
@@ -487,13 +500,13 @@ export function PlayerOverlay({
         if (e.key === 'ArrowDown') {
           e.preventDefault();
           setHighlightedIndex((prev) =>
-            filteredChannels.length ? (prev + 1) % filteredChannels.length : 0
+            guideVisibleChannels.length ? (prev + 1) % guideVisibleChannels.length : 0
           );
         } else if (e.key === 'ArrowUp') {
           e.preventDefault();
           setHighlightedIndex((prev) =>
-            filteredChannels.length
-              ? (prev - 1 + filteredChannels.length) % filteredChannels.length
+            guideVisibleChannels.length
+              ? (prev - 1 + guideVisibleChannels.length) % guideVisibleChannels.length
               : 0
           );
         } else if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') {
@@ -531,7 +544,7 @@ export function PlayerOverlay({
   }, [
     isLiveMode,
     guideOpen,
-    filteredChannels,
+    guideVisibleChannels,
     highlightedIndex,
     availableCategories,
     selectedCategory,
@@ -796,7 +809,7 @@ export function PlayerOverlay({
                     هیچ کەنالێک نەدۆزرایەوە
                   </div>
                 ) : (
-                  filteredChannels.map((ch, idx) => {
+                  guideVisibleChannels.map((ch, idx) => {
                     const activeSlotNumbers = slots
                       .slice(0, layout)
                       .map((s, si) => (s?.id === ch.id ? si + 1 : null))

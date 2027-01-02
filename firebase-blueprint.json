@@ -135,6 +135,21 @@
         "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["name", "isLocked", "orderIndex", "createdAt", "updatedAt"]
+    },
+    "ChannelPack": {
+      "title": "ChannelPack",
+      "description": "Compact packed batch of up to 4000 live TV channels stored in a single Firestore document under 1MB for 100,000+ channel scalability.",
+      "type": "object",
+      "properties": {
+        "sourceType": { "type": "string", "enum": ["manual", "m3u", "xtream", "forever"] },
+        "packIndex": { "type": "integer" },
+        "count": { "type": "integer" },
+        "isActive": { "type": "boolean" },
+        "payload": { "type": "string", "minLength": 2, "maxLength": 900000 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["sourceType", "packIndex", "count", "isActive", "payload", "createdAt", "updatedAt"]
     }
   },
   "firestore": {
@@ -169,6 +184,10 @@
     "/channelGroups/{groupId}": {
       "schema": { "$ref": "#/entities/ChannelGroup" },
       "description": "Country and custom channel groups with optional password lock hash."
+    },
+    "/channelPacks/{packId}": {
+      "schema": { "$ref": "#/entities/ChannelPack" },
+      "description": "Packed bulk channel bundles supporting 100,000+ live TV channels within free-tier Firestore quotas."
     },
     "/admins/{uid}": {
       "schema": { "$ref": "#/entities/Device" },

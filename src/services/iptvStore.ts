@@ -29,6 +29,7 @@ import type {
   PlanKey,
   PresenceSession,
 } from '../types';
+import { packChannels, unpackChannelPack } from '../utils/channelPacker';
 import { slugifyGroupId } from '../utils/groupLock';
 import { calculateExpiryIso, generateActivationCode } from '../utils/iptvParser';
 
@@ -47,7 +48,7 @@ export function subscribeChannels(
   onData: (channels: Channel[]) => void,
   onError?: (err: Error) => void
 ): () => void {
-  const q = query(collection(db, 'channels'), where('isActive', '==', true), limit(400));
+  const q = query(collection(db, 'channels'), where('isActive', '==', true), limit(500));
   return onSnapshot(
     q,
     (snap) => {
@@ -75,6 +76,45 @@ export function subscribeChannels(
     },
     (error) => {
       console.warn('Channel sync warning:', error.message);
+      onError?.(error);
+    }
+  );
+}
+
+export function subscribeChannelPacks(
+  onData: (channels: Channel[], packIds: string[]) => void,
+  onError?: (err: Error) => void
+): () => void {
+  const q = query(collection(db, 'channelPacks'), where('isActive', '==', true), limit(250));
+  return onSnapshot(
+    q,
+    (snap) => {
+      const docsSorted = [...snap.docs].sort((a, b) => {
+        const ai = Number(a.data().packIndex ?? 0);
+        const bi = Number(b.data().packIndex ?? 0);
+        return a.id.localeCompare(b.id) || ai - bi;
+      });
+      const packIds: string[] = [];
+      const merged: Channel[] = [];
+      for (const d of docsSorted) {
+        packIds.push(d.id);
+        const data = d.data();
+        const payload = typeof data.payload === 'string' ? data.payload : '';
+        if (!payload) continue;
+        const unpacked = unpackChannelPack(
+          d.id,
+          payload,
+          toIsoString(data.createdAt),
+          toIsoString(data.updatedAt)
+        );
+        for (let i = 0; i < unpacked.length; i++) {
+          merged.push(unpacked[i]);
+        }
+      }
+      onData(merged, packIds);
+    },
+    (error) => {
+      console.warn('Channel packs sync warning:', error.message);
       onError?.(error);
     }
   );
@@ -131,7 +171,7 @@ export async function saveChannel(
   try {
     await setDoc(ref, {
       title: channel.title.trim().slice(0, 120),
-      channelNumber: Math.max(1, Math.min(9999, Math.round(channel.channelNumber))),
+      channelNumber: Math.max(1, Math.min(999999, Math.round(channel.channelNumber))),
       streamUrl: channel.streamUrl.trim().slice(0, 1000),
       logoUrl: (channel.logoUrl || '').trim().slice(0, 1000),
       category: channel.category.trim().slice(0, 60),
@@ -139,7 +179,7 @@ export async function saveChannel(
       sourceType: channel.sourceType,
       country: (channel.country || '').trim().slice(0, 40),
       isActive: Boolean(channel.isActive),
-      orderIndex: Math.max(0, Math.min(9999, Math.round(channel.orderIndex))),
+      orderIndex: Math.max(0, Math.min(999999, Math.round(channel.orderIndex))),
       createdAt: serverTimestamp(),
       updatedAt: serverTimestamp(),
     });
@@ -197,36 +237,71 @@ export async function deleteChannelsByIds(channelIds: string[]): Promise<number>
   return deleted;
 }
 
+export async function saveChannelPacks(
+  drafts: ParsedChannelDraft[],
+  startingNumber: number,
+  onProgress?: (donePacks: number, totalPacks: number, savedChannels: number) => void
+): Promise<{ savedChannels: number; packCount: number }> {
+  const packs = packChannels(drafts, startingNumber);
+  if (packs.length === 0) return { savedChannels: 0, packCount: 0 };
+
+  const batchTag = `${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+  const PACKS_PER_BATCH = 4;
+  let savedChannels = 0;
+  let donePacks = 0;
+
+  for (let i = 0; i < packs.length; i += PACKS_PER_BATCH) {
+    const chunk = packs.slice(i, i + PACKS_PER_BATCH);
+    const batch = writeBatch(db);
+    for (const pack of chunk) {
+      const id = `pk-${batchTag}-${String(pack.packIndex).padStart(4, '0')}`;
+      batch.set(doc(db, 'channelPacks', id), {
+        sourceType: pack.sourceType,
+        packIndex: pack.packIndex,
+        count: pack.count,
+        isActive: true,
+        payload: pack.payload,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+    }
+    try {
+      await batch.commit();
+      donePacks += chunk.length;
+      savedChannels += chunk.reduce((sum, p) => sum + p.count, 0);
+      onProgress?.(donePacks, packs.length, savedChannels);
+    } catch (error) {
+      handleFirestoreError(error, OperationType.WRITE, 'channelPacks');
+    }
+  }
+  return { savedChannels, packCount: packs.length };
+}
+
+export async function deleteAllChannelPacks(packIds: string[]): Promise<number> {
+  const uniqueIds = Array.from(new Set(packIds.filter(Boolean)));
+  let deleted = 0;
+  for (let i = 0; i < uniqueIds.length; i += 100) {
+    const chunk = uniqueIds.slice(i, i + 100);
+    const batch = writeBatch(db);
+    chunk.forEach((id) => {
+      batch.delete(doc(db, 'channelPacks', id));
+    });
+    try {
+      await batch.commit();
+      deleted += chunk.length;
+    } catch (error) {
+      handleFirestoreError(error, OperationType.DELETE, 'channelPacks');
+    }
+  }
+  return deleted;
+}
+
 export async function importChannelBatch(
   drafts: ParsedChannelDraft[],
   startingNumber: number
 ): Promise<number> {
-  const batch = writeBatch(db);
-  const subset = drafts.slice(0, 300);
-  subset.forEach((d, idx) => {
-    const id = `imp-${Date.now()}-${idx}`;
-    const ref = doc(db, 'channels', id);
-    batch.set(ref, {
-      title: d.title.trim().slice(0, 120),
-      channelNumber: startingNumber + idx,
-      streamUrl: d.streamUrl.trim().slice(0, 1000),
-      logoUrl: (d.logoUrl || '').trim().slice(0, 1000),
-      category: d.category.trim().slice(0, 60),
-      quality: d.quality,
-      sourceType: d.sourceType,
-      country: (d.country || '').trim().slice(0, 40),
-      isActive: true,
-      orderIndex: startingNumber + idx,
-      createdAt: serverTimestamp(),
-      updatedAt: serverTimestamp(),
-    });
-  });
-  try {
-    await batch.commit();
-    return subset.length;
-  } catch (error) {
-    handleFirestoreError(error, OperationType.WRITE, 'channels');
-  }
+  const { savedChannels } = await saveChannelPacks(drafts, startingNumber);
+  return savedChannels;
 }
 
 export async function saveMediaItem(
@@ -766,7 +841,7 @@ export function subscribeChannelGroups(
   onData: (groups: ChannelGroup[]) => void,
   onError?: (err: Error) => void
 ): () => void {
-  const q = query(collection(db, 'channelGroups'), where('orderIndex', '>=', 0), limit(200));
+  const q = query(collection(db, 'channelGroups'), where('orderIndex', '>=', 0), limit(600));
   return onSnapshot(
     q,
     (snap) => {
@@ -871,26 +946,30 @@ export async function ensureChannelGroupsExist(
   const baseOrder = existingGroups.length
     ? Math.max(...existingGroups.map((g) => g.orderIndex)) + 1
     : 0;
-  const subset = uniqueToCreate.slice(0, 100);
-  const batch = writeBatch(db);
-  subset.forEach((name, idx) => {
-    const id = slugifyGroupId(name);
-    batch.set(doc(db, 'channelGroups', id), {
-      name,
-      isLocked: false,
-      passwordSalt: '',
-      passwordHash: '',
-      orderIndex: Math.min(9999, baseOrder + idx),
-      createdAt: serverTimestamp(),
-      updatedAt: serverTimestamp(),
+  let created = 0;
+  for (let i = 0; i < uniqueToCreate.length; i += 400) {
+    const chunk = uniqueToCreate.slice(i, i + 400);
+    const batch = writeBatch(db);
+    chunk.forEach((name, idx) => {
+      const id = slugifyGroupId(name);
+      batch.set(doc(db, 'channelGroups', id), {
+        name,
+        isLocked: false,
+        passwordSalt: '',
+        passwordHash: '',
+        orderIndex: Math.min(9999, baseOrder + i + idx),
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
     });
-  });
-  try {
-    await batch.commit();
-    return subset.length;
-  } catch (error) {
-    handleFirestoreError(error, OperationType.WRITE, 'channelGroups');
+    try {
+      await batch.commit();
+      created += chunk.length;
+    } catch (error) {
+      handleFirestoreError(error, OperationType.WRITE, 'channelGroups');
+    }
   }
+  return created;
 }
 
 export async function removeChannelGroup(groupId: string): Promise<void> {
