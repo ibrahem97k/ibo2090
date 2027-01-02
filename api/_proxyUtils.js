@@ -37,8 +37,8 @@ export function isPrivateIp(ip) {
   return true;
 }
 
-const DNS_CACHE_MAX = 500;
-const DNS_CACHE_TTL_MS = 60000;
+const DNS_CACHE_MAX = 1000;
+const DNS_CACHE_TTL_MS = 300000;
 const dnsValidCache = new Map();
 
 export async function validateExternalUrl(rawUrl) {
@@ -84,13 +84,19 @@ export const IPTV_USER_AGENTS = [
   'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36',
 ];
 
-const REDIRECT_CACHE_MAX = 200;
-const REDIRECT_CACHE_TTL_MS = 30000;
+const REDIRECT_CACHE_MAX = 500;
+const REDIRECT_CACHE_TTL_MS = 300000;
 const redirectCache = new Map();
 
-const PLAYLIST_CACHE_MAX = 200;
-const PLAYLIST_CACHE_TTL_MS = 4000;
+const PLAYLIST_CACHE_MAX = 500;
+const PLAYLIST_CACHE_TTL_MS = 3000;
 const playlistCache = new Map();
+
+const UA_CACHE_MAX = 300;
+const UA_CACHE_TTL_MS = 30 * 60 * 1000;
+const preferredUaByHost = new Map();
+
+const inFlightManifests = new Map();
 
 function pruneCache(map, maxEntries) {
   while (map.size > maxEntries) {
@@ -117,6 +123,42 @@ export function setCachedPlaylist(key, body, directSegments) {
     expiresAt: Date.now() + PLAYLIST_CACHE_TTL_MS,
   });
   pruneCache(playlistCache, PLAYLIST_CACHE_MAX);
+}
+
+export function getInFlightManifest(key) {
+  return inFlightManifests.get(key) || null;
+}
+
+export function setInFlightManifest(key, promise) {
+  inFlightManifests.set(key, promise);
+  promise.finally(() => {
+    if (inFlightManifests.get(key) === promise) {
+      inFlightManifests.delete(key);
+    }
+  });
+}
+
+function getOrderedUserAgents(rawUrl) {
+  try {
+    const host = new URL(rawUrl).hostname.toLowerCase();
+    const cached = preferredUaByHost.get(host);
+    if (cached && Date.now() <= cached.expiresAt) {
+      return [cached.ua, ...IPTV_USER_AGENTS.filter((u) => u !== cached.ua)];
+    }
+  } catch {
+    // Ignore invalid URL here
+  }
+  return IPTV_USER_AGENTS;
+}
+
+function rememberWinningUserAgent(rawUrl, ua) {
+  try {
+    const host = new URL(rawUrl).hostname.toLowerCase();
+    preferredUaByHost.set(host, { ua, expiresAt: Date.now() + UA_CACHE_TTL_MS });
+    pruneCache(preferredUaByHost, UA_CACHE_MAX);
+  } catch {
+    // Ignore
+  }
 }
 
 const CATALOG_CACHE_MAX = 2;
@@ -191,36 +233,51 @@ export async function safeFetchWithRedirects(initialUrl, init, maxRedirects = 6)
   throw new Error('ژمارەی گۆڕینی لینکەکان زۆر بوو');
 }
 
-export async function resilientStreamFetch(rawUrl, baseHeaders, signal) {
+export async function resilientStreamFetch(rawUrl, baseHeaders, signal, perAttemptTimeoutMs = 8000) {
   const retryableStatuses = new Set([403, 406, 429, 502, 503, 504]);
+  const orderedUas = getOrderedUserAgents(rawUrl);
   let lastResult = null;
   let lastError = null;
 
-  for (let attempt = 0; attempt < IPTV_USER_AGENTS.length; attempt++) {
+  for (let attempt = 0; attempt < orderedUas.length; attempt++) {
     if (signal?.aborted) break;
+    const ua = orderedUas[attempt];
     const headers = {
       ...baseHeaders,
-      'User-Agent': IPTV_USER_AGENTS[attempt],
+      'User-Agent': ua,
     };
+    const attemptController = new AbortController();
+    const attemptTimer = setTimeout(() => attemptController.abort(), perAttemptTimeoutMs);
+    const onParentAbort = () => attemptController.abort();
+    signal?.addEventListener('abort', onParentAbort, { once: true });
+
     try {
-      const result = await safeFetchWithRedirects(rawUrl, { signal, headers });
+      const result = await safeFetchWithRedirects(rawUrl, {
+        signal: attemptController.signal,
+        headers,
+      });
+      clearTimeout(attemptTimer);
+      signal?.removeEventListener('abort', onParentAbort);
       lastResult = result;
       if (result.response.ok || result.response.status === 206) {
+        rememberWinningUserAgent(rawUrl, ua);
         return result;
       }
-      if (!retryableStatuses.has(result.response.status) || attempt === IPTV_USER_AGENTS.length - 1) {
+      if (!retryableStatuses.has(result.response.status) || attempt === orderedUas.length - 1) {
         return result;
       }
       await result.response.body?.cancel?.().catch(() => {});
-      await new Promise((r) => setTimeout(r, 80));
+      await new Promise((r) => setTimeout(r, 50));
     } catch (err) {
+      clearTimeout(attemptTimer);
+      signal?.removeEventListener('abort', onParentAbort);
       lastError = err;
       if (signal?.aborted) throw err;
       if (err instanceof Error && err.message.includes('ڕێگەپێدراو')) {
         throw err;
       }
-      if (attempt < IPTV_USER_AGENTS.length - 1) {
-        await new Promise((r) => setTimeout(r, 80));
+      if (attempt < orderedUas.length - 1) {
+        await new Promise((r) => setTimeout(r, 50));
       }
     }
   }

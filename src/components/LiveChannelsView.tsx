@@ -4,6 +4,7 @@ import { HERO_BANNER_IMAGE } from '../data/seedData';
 import type { Channel, ChannelGroup } from '../types';
 import { findGroupByName, isGroupCurrentlyLocked } from '../utils/groupLock';
 import { formatCategoryLabel, formatChannelNumber } from '../utils/iptvParser';
+import { prewarmChannelStream } from '../utils/streamProxy';
 import { ChannelLogo } from './ChannelLogo';
 import { KurdistanFlag, KurdistanRibbon } from './KurdistanFlag';
 import { PWAInstallButton } from './PWAInstallButton';
@@ -94,6 +95,18 @@ export function LiveChannelsView({
     return list;
   }, [channels, groups]);
 
+  const lockedGroupNamesSet = useMemo(() => {
+    const set = new Set<string>();
+    for (const grp of groups) {
+      if (grp.isLocked && !unlockedGroupIds.has(grp.id)) {
+        set.add(grp.name.trim().toLowerCase());
+      }
+    }
+    return set;
+  }, [groups, unlockedGroupIds]);
+
+  const favoritesSet = useMemo(() => new Set(favorites), [favorites]);
+
   const channelIndexMap = useMemo(() => {
     const map = new Map<string, number>();
     channels.forEach((c, idx) => map.set(c.id, idx + 1));
@@ -102,27 +115,27 @@ export function LiveChannelsView({
 
   const filtered = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
+    const catFilter = selectedCategory !== 'هەمووی' ? selectedCategory.toLowerCase() : '';
+    const hasLocked = lockedGroupNamesSet.size > 0;
     return channels.filter((ch) => {
       const catLabel = formatCategoryLabel(ch.category);
-      // Hide channels inside currently locked groups so passwords cannot be bypassed via "هەمووی" or search
-      if (isGroupCurrentlyLocked(catLabel, groups, unlockedGroupIds)) return false;
-      if (showFavoritesOnly && !favorites.includes(ch.id)) return false;
-      if (selectedCategory !== 'هەمووی' && catLabel.toLowerCase() !== selectedCategory.toLowerCase()) {
-        return false;
-      }
+      const catKey = catLabel.toLowerCase();
+      // O(1) hide channels inside currently locked groups so passwords cannot be bypassed via "هەمووی" or search
+      if (hasLocked && lockedGroupNamesSet.has(catKey)) return false;
+      if (showFavoritesOnly && !favoritesSet.has(ch.id)) return false;
+      if (catFilter && catKey !== catFilter) return false;
       if (!q) return true;
       return (
         ch.title.toLowerCase().includes(q) ||
-        catLabel.toLowerCase().includes(q) ||
+        catKey.includes(q) ||
         String(ch.channelNumber).includes(q) ||
         String(channelIndexMap.get(ch.id) || '').includes(q)
       );
     });
   }, [
     channels,
-    groups,
-    unlockedGroupIds,
-    favorites,
+    lockedGroupNamesSet,
+    favoritesSet,
     selectedCategory,
     searchQuery,
     showFavoritesOnly,
@@ -153,15 +166,30 @@ export function LiveChannelsView({
     return () => observer.disconnect();
   }, [hasMore, visibleLimit, filtered.length]);
 
-  const unlockedChannels = useMemo(
-    () =>
-      channels.filter(
-        (ch) => !isGroupCurrentlyLocked(formatCategoryLabel(ch.category), groups, unlockedGroupIds)
-      ),
-    [channels, groups, unlockedGroupIds]
-  );
+  const firstUnlockedChannel = useMemo(() => {
+    if (lockedGroupNamesSet.size === 0) return channels[0] || null;
+    for (let i = 0; i < channels.length; i++) {
+      const ch = channels[i];
+      if (!lockedGroupNamesSet.has(formatCategoryLabel(ch.category).toLowerCase())) {
+        return ch;
+      }
+    }
+    return null;
+  }, [channels, lockedGroupNamesSet]);
 
-  const featuredChannel = unlockedChannels[0] || null;
+  const hasMultipleUnlocked = useMemo(() => {
+    if (lockedGroupNamesSet.size === 0) return channels.length >= 2;
+    let found = 0;
+    for (let i = 0; i < channels.length; i++) {
+      if (!lockedGroupNamesSet.has(formatCategoryLabel(channels[i].category).toLowerCase())) {
+        found++;
+        if (found >= 2) return true;
+      }
+    }
+    return false;
+  }, [channels, lockedGroupNamesSet]);
+
+  const featuredChannel = firstUnlockedChannel;
   const featuredCategory = featuredChannel ? formatCategoryLabel(featuredChannel.category) : '';
 
   return (
@@ -259,7 +287,7 @@ export function LiveChannelsView({
                   )
                 )}
 
-                {featuredChannel && canWatch && unlockedChannels.length >= 2 && onWatchMultiView && (
+                {featuredChannel && canWatch && hasMultipleUnlocked && onWatchMultiView && (
                   <button
                     type="button"
                     onClick={onWatchMultiView}
@@ -457,7 +485,7 @@ export function LiveChannelsView({
             {visibleChannels.map((ch) => {
               const globalNum = channelIndexMap.get(ch.id) ?? 1;
               const catLabel = formatCategoryLabel(ch.category);
-              const isFav = favorites.includes(ch.id);
+              const isFav = favoritesSet.has(ch.id);
               return (
                 <div
                   key={ch.id}
@@ -466,6 +494,12 @@ export function LiveChannelsView({
                   <button
                     type="button"
                     onClick={() => onWatchChannel(ch)}
+                    onPointerEnter={() => {
+                      if (canWatch) prewarmChannelStream(ch.streamUrl);
+                    }}
+                    onTouchStart={() => {
+                      if (canWatch) prewarmChannelStream(ch.streamUrl);
+                    }}
                     className="flex items-center gap-3.5 flex-1 min-w-0 text-right focus:outline-none"
                     aria-label={`کردنەوەی کەنالی ${ch.title}`}
                   >

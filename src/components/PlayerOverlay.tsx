@@ -27,6 +27,7 @@ import {
 import {
   buildProxiedStreamUrl,
   isHlsStreamUrl,
+  prewarmChannelStream,
   shouldUseProxyInitially,
 } from '../utils/streamProxy';
 import { ChannelLogo } from './ChannelLogo';
@@ -302,19 +303,20 @@ export function PlayerOverlay({
       const hls = new Hls({
         enableWorker: false,
         lowLatencyMode: false,
-        maxBufferLength: 18,
-        maxMaxBufferLength: 45,
+        initialLiveManifestSize: 1,
+        maxBufferLength: 15,
+        maxMaxBufferLength: 35,
         maxBufferHole: 0.5,
-        backBufferLength: 15,
-        manifestLoadingTimeOut: 15000,
+        backBufferLength: 10,
+        manifestLoadingTimeOut: 12000,
         manifestLoadingMaxRetry: 3,
-        manifestLoadingRetryDelay: 500,
-        levelLoadingTimeOut: 15000,
+        manifestLoadingRetryDelay: 300,
+        levelLoadingTimeOut: 12000,
         levelLoadingMaxRetry: 3,
-        levelLoadingRetryDelay: 500,
-        fragLoadingTimeOut: 20000,
+        levelLoadingRetryDelay: 300,
+        fragLoadingTimeOut: 18000,
         fragLoadingMaxRetry: 4,
-        fragLoadingRetryDelay: 500,
+        fragLoadingRetryDelay: 300,
       });
       mediaHlsRef.current = hls;
       hls.loadSource(effectiveMediaUrl);
@@ -934,7 +936,11 @@ export function PlayerOverlay({
                         type="button"
                         data-osd-index={idx}
                         onClick={() => loadChannelIntoActiveSlot(ch)}
-                        onMouseEnter={() => setHighlightedIndex(idx)}
+                        onMouseEnter={() => {
+                          setHighlightedIndex(idx);
+                          prewarmChannelStream(ch.streamUrl);
+                        }}
+                        onTouchStart={() => prewarmChannelStream(ch.streamUrl)}
                         className={`w-full px-3 py-2.5 flex items-center gap-2.5 text-right transition-colors min-h-[54px] ${
                           isPlayingInSelected
                             ? 'bg-[#E5A93B]/20 ring-1 ring-inset ring-[#E5A93B]'

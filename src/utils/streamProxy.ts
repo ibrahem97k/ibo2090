@@ -74,3 +74,38 @@ export function rewriteM3u8Manifest(
     })
     .join('\n');
 }
+
+const PREWARM_COOLDOWN_MS = 12000;
+const PREWARM_MAX_ENTRIES = 100;
+const prewarmTimestamps = new Map<string, number>();
+
+export function prewarmChannelStream(rawUrl: string): void {
+  if (typeof window === 'undefined' || typeof fetch !== 'function') return;
+  const clean = (rawUrl || '').trim();
+  if (!clean || !/^https?:\/\//i.test(clean) || !isHlsStreamUrl(clean)) return;
+
+  const now = Date.now();
+  const last = prewarmTimestamps.get(clean);
+  if (last && now - last < PREWARM_COOLDOWN_MS) return;
+
+  prewarmTimestamps.set(clean, now);
+  while (prewarmTimestamps.size > PREWARM_MAX_ENTRIES) {
+    const firstKey = prewarmTimestamps.keys().next().value;
+    if (firstKey === undefined) break;
+    prewarmTimestamps.delete(firstKey);
+  }
+
+  const target = shouldUseProxyInitially(clean, window.location.protocol)
+    ? buildProxiedStreamUrl(clean, false)
+    : clean;
+
+  // Fire-and-forget manifest fetch to warm DNS, redirect, and proxy/CDN cache before click
+  void fetch(target, {
+    method: 'GET',
+    mode: 'cors',
+    credentials: 'omit',
+    cache: 'default',
+  }).catch(() => {
+    // Silent best-effort warmup
+  });
+}

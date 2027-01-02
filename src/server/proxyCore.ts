@@ -56,8 +56,8 @@ function isPrivateIp(ip: string): boolean {
   return true;
 }
 
-const DNS_CACHE_MAX = 500;
-const DNS_CACHE_TTL_MS = 60000;
+const DNS_CACHE_MAX = 1000;
+const DNS_CACHE_TTL_MS = 300000;
 const dnsValidCache = new Map<string, number>();
 
 export async function validateExternalUrl(rawUrl: string): Promise<URL> {
@@ -103,22 +103,57 @@ const IPTV_USER_AGENTS = [
   'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36',
 ];
 
-const REDIRECT_CACHE_MAX = 200;
-const REDIRECT_CACHE_TTL_MS = 30000;
+const REDIRECT_CACHE_MAX = 500;
+const REDIRECT_CACHE_TTL_MS = 300000;
 const redirectCache = new Map<string, { target: string; expiresAt: number }>();
 
-const PLAYLIST_CACHE_MAX = 200;
-const PLAYLIST_CACHE_TTL_MS = 4000;
+const PLAYLIST_CACHE_MAX = 500;
+const PLAYLIST_CACHE_TTL_MS = 3000;
 const playlistCache = new Map<
   string,
   { body: string; directSegments: boolean; expiresAt: number }
 >();
+
+const UA_CACHE_MAX = 300;
+const UA_CACHE_TTL_MS = 30 * 60 * 1000;
+const preferredUaByHost = new Map<string, { ua: string; expiresAt: number }>();
+
+const inFlightManifests = new Map<
+  string,
+  Promise<{ kind: 'm3u8'; body: string; directSegments: boolean } | null>
+>();
+
+const MANIFEST_CACHE_HEADER = 'public, max-age=2, s-maxage=3, stale-while-revalidate=6';
+const SEGMENT_CACHE_HEADER = 'public, max-age=30, s-maxage=60, stale-while-revalidate=60';
 
 function pruneMap<V>(map: Map<string, V>, maxEntries: number): void {
   while (map.size > maxEntries) {
     const firstKey = map.keys().next().value;
     if (firstKey === undefined) break;
     map.delete(firstKey);
+  }
+}
+
+function getOrderedUserAgents(rawUrl: string): string[] {
+  try {
+    const host = new URL(rawUrl).hostname.toLowerCase();
+    const cached = preferredUaByHost.get(host);
+    if (cached && Date.now() <= cached.expiresAt) {
+      return [cached.ua, ...IPTV_USER_AGENTS.filter((u) => u !== cached.ua)];
+    }
+  } catch {
+    // Ignore
+  }
+  return IPTV_USER_AGENTS;
+}
+
+function rememberWinningUserAgent(rawUrl: string, ua: string): void {
+  try {
+    const host = new URL(rawUrl).hostname.toLowerCase();
+    preferredUaByHost.set(host, { ua, expiresAt: Date.now() + UA_CACHE_TTL_MS });
+    pruneMap(preferredUaByHost, UA_CACHE_MAX);
+  } catch {
+    // Ignore
   }
 }
 
@@ -168,37 +203,53 @@ export async function safeFetchWithRedirects(
 async function resilientStreamFetch(
   rawUrl: string,
   baseHeaders: Record<string, string>,
-  signal: AbortSignal
+  signal: AbortSignal,
+  perAttemptTimeoutMs = 8000
 ): Promise<{ response: Response; finalUrl: string }> {
   const retryableStatuses = new Set([403, 406, 429, 502, 503, 504]);
+  const orderedUas = getOrderedUserAgents(rawUrl);
   let lastResult: { response: Response; finalUrl: string } | null = null;
   let lastError: unknown = null;
 
-  for (let attempt = 0; attempt < IPTV_USER_AGENTS.length; attempt++) {
+  for (let attempt = 0; attempt < orderedUas.length; attempt++) {
     if (signal.aborted) break;
+    const ua = orderedUas[attempt];
     const headers: Record<string, string> = {
       ...baseHeaders,
-      'User-Agent': IPTV_USER_AGENTS[attempt],
+      'User-Agent': ua,
     };
+    const attemptController = new AbortController();
+    const attemptTimer = setTimeout(() => attemptController.abort(), perAttemptTimeoutMs);
+    const onParentAbort = () => attemptController.abort();
+    signal.addEventListener('abort', onParentAbort, { once: true });
+
     try {
-      const result = await safeFetchWithRedirects(rawUrl, { signal, headers });
+      const result = await safeFetchWithRedirects(rawUrl, {
+        signal: attemptController.signal,
+        headers,
+      });
+      clearTimeout(attemptTimer);
+      signal.removeEventListener('abort', onParentAbort);
       lastResult = result;
       if (result.response.ok || result.response.status === 206) {
+        rememberWinningUserAgent(rawUrl, ua);
         return result;
       }
-      if (!retryableStatuses.has(result.response.status) || attempt === IPTV_USER_AGENTS.length - 1) {
+      if (!retryableStatuses.has(result.response.status) || attempt === orderedUas.length - 1) {
         return result;
       }
       await result.response.body?.cancel?.().catch(() => {});
-      await new Promise((r) => setTimeout(r, 80));
+      await new Promise((r) => setTimeout(r, 50));
     } catch (err) {
+      clearTimeout(attemptTimer);
+      signal.removeEventListener('abort', onParentAbort);
       lastError = err;
       if (signal.aborted) throw err;
       if (err instanceof Error && err.message.includes('ڕێگەپێدراو')) {
         throw err;
       }
-      if (attempt < IPTV_USER_AGENTS.length - 1) {
-        await new Promise((r) => setTimeout(r, 80));
+      if (attempt < orderedUas.length - 1) {
+        await new Promise((r) => setTimeout(r, 50));
       }
     }
   }
@@ -647,18 +698,51 @@ export async function handleStreamProxy(req: ProxyRequest, res: ProxyResponse): 
         res.setHeader('X-IBO-Direct-Segments', '1');
       }
       res.setHeader('X-IBO-Cache', 'HIT');
+      res.setHeader('Cache-Control', MANIFEST_CACHE_HEADER);
       sendText(res, 200, 'application/vnd.apple.mpegurl; charset=utf-8', cached.body);
       return;
+    }
+
+    const inFlight = inFlightManifests.get(cacheKey);
+    if (inFlight) {
+      try {
+        const shared = await inFlight;
+        if (shared?.kind === 'm3u8') {
+          if (shared.directSegments) {
+            res.setHeader('X-IBO-Direct-Segments', '1');
+          }
+          res.setHeader('X-IBO-Cache', 'COALESCED');
+          res.setHeader('Cache-Control', MANIFEST_CACHE_HEADER);
+          sendText(res, 200, 'application/vnd.apple.mpegurl; charset=utf-8', shared.body);
+          return;
+        }
+      } catch {
+        // Fall through to fresh fetch
+      }
     }
   }
 
   const controller = new AbortController();
-  const abortTimer = setTimeout(() => controller.abort(), 22000);
+  const abortTimer = setTimeout(() => controller.abort(), 20000);
   let headerReceived = false;
   let pipingStarted = false;
+  let isSharedOwner = false;
+  const sharedHolder: {
+    resolve: ((v: { kind: 'm3u8'; body: string; directSegments: boolean } | null) => void) | null;
+  } = { resolve: null };
+
+  const resolveSharedOnce = (
+    value: { kind: 'm3u8'; body: string; directSegments: boolean } | null
+  ) => {
+    const fn = sharedHolder.resolve;
+    if (fn) {
+      sharedHolder.resolve = null;
+      fn(value);
+    }
+  };
 
   const onClose = () => {
-    if (!res.writableEnded) {
+    if (!res.writableEnded && !isSharedOwner) {
       controller.abort();
     }
   };
@@ -673,11 +757,27 @@ export async function handleStreamProxy(req: ProxyRequest, res: ProxyResponse): 
       headers.Range = range.trim();
     }
 
+    if (req.method === 'GET' && isPlaylistHint && !inFlightManifests.has(cacheKey)) {
+      isSharedOwner = true;
+      const sharedPromise = new Promise<{ kind: 'm3u8'; body: string; directSegments: boolean } | null>(
+        (resolve) => {
+          sharedHolder.resolve = resolve;
+        }
+      );
+      inFlightManifests.set(cacheKey, sharedPromise);
+      void sharedPromise.finally(() => {
+        if (inFlightManifests.get(cacheKey) === sharedPromise) {
+          inFlightManifests.delete(cacheKey);
+        }
+      });
+    }
+
     const { response, finalUrl } = await resilientStreamFetch(rawUrl, headers, controller.signal);
     headerReceived = true;
     clearTimeout(abortTimer);
 
     if (!response.ok && response.status !== 206) {
+      resolveSharedOnce(null);
       sendJson(res, response.status, {
         error: `سێرڤەری پەخش وەڵامی ${response.status}ی گەڕاندەوە`,
       });
@@ -685,6 +785,7 @@ export async function handleStreamProxy(req: ProxyRequest, res: ProxyResponse): 
     }
 
     if (req.method === 'HEAD') {
+      resolveSharedOnce(null);
       res.statusCode = response.status;
       const ct = response.headers.get('content-type');
       if (ct) res.setHeader('Content-Type', ct);
@@ -705,6 +806,7 @@ export async function handleStreamProxy(req: ProxyRequest, res: ProxyResponse): 
     if (looksLikeM3u8 || isTextLike) {
       const text = await response.text();
       if (text.length > 4 * 1024 * 1024) {
+        resolveSharedOnce(null);
         sendJson(res, 502, { error: 'لیستی HLS زۆر گەورەیە' });
         return;
       }
@@ -725,16 +827,20 @@ export async function handleStreamProxy(req: ProxyRequest, res: ProxyResponse): 
           expiresAt: Date.now() + PLAYLIST_CACHE_TTL_MS,
         });
         pruneMap(playlistCache, PLAYLIST_CACHE_MAX);
+        resolveSharedOnce({ kind: 'm3u8', body: rewritten, directSegments: allowDirectHttps });
+        res.setHeader('Cache-Control', MANIFEST_CACHE_HEADER);
         sendText(res, 200, 'application/vnd.apple.mpegurl; charset=utf-8', rewritten);
         return;
       }
+      resolveSharedOnce(null);
       sendText(res, response.status, upstreamContentType || 'text/plain; charset=utf-8', text);
       return;
     }
 
+    resolveSharedOnce(null);
     res.statusCode = response.status;
-    if (/\.(ts|m4s|aac)(\?|$|#)/i.test(finalUrl)) {
-      res.setHeader('Cache-Control', 'public, max-age=30, stale-while-revalidate=30');
+    if (/\.(ts|m4s|aac|m4v|key)(\?|$|#)/i.test(finalUrl)) {
+      res.setHeader('Cache-Control', SEGMENT_CACHE_HEADER);
     }
     if (upstreamContentType) {
       res.setHeader('Content-Type', upstreamContentType);
@@ -775,6 +881,7 @@ export async function handleStreamProxy(req: ProxyRequest, res: ProxyResponse): 
     nodeStream.pipe(res);
   } catch (err) {
     clearTimeout(abortTimer);
+    resolveSharedOnce(null);
     if (controller.signal.aborted && headerReceived) {
       if (!res.writableEnded) res.end();
       return;
@@ -786,6 +893,7 @@ export async function handleStreamProxy(req: ProxyRequest, res: ProxyResponse): 
       res.end();
     }
   } finally {
+    resolveSharedOnce(null);
     if (!pipingStarted) {
       res.off('close', onClose);
     }

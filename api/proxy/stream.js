@@ -1,12 +1,17 @@
 import { Readable } from 'stream';
 import {
   getCachedPlaylist,
+  getInFlightManifest,
   getQueryParam,
   resilientStreamFetch,
   rewriteM3u8Manifest,
   sendJson,
   setCachedPlaylist,
+  setInFlightManifest,
 } from '../_proxyUtils.js';
+
+const MANIFEST_CACHE_HEADER = 'public, max-age=2, s-maxage=3, stale-while-revalidate=6';
+const SEGMENT_CACHE_HEADER = 'public, max-age=30, s-maxage=60, stale-while-revalidate=60';
 
 export default async function handler(req, res) {
   res.setHeader('Access-Control-Allow-Origin', '*');
@@ -41,20 +46,42 @@ export default async function handler(req, res) {
         res.setHeader('X-IBO-Direct-Segments', '1');
       }
       res.setHeader('X-IBO-Cache', 'HIT');
+      res.setHeader('Cache-Control', MANIFEST_CACHE_HEADER);
       res.statusCode = 200;
       res.setHeader('Content-Type', 'application/vnd.apple.mpegurl; charset=utf-8');
       res.end(cached.body);
       return;
     }
+
+    const inFlight = getInFlightManifest(cacheKey);
+    if (inFlight) {
+      try {
+        const shared = await inFlight;
+        if (shared?.kind === 'm3u8') {
+          if (shared.directSegments) {
+            res.setHeader('X-IBO-Direct-Segments', '1');
+          }
+          res.setHeader('X-IBO-Cache', 'COALESCED');
+          res.setHeader('Cache-Control', MANIFEST_CACHE_HEADER);
+          res.statusCode = 200;
+          res.setHeader('Content-Type', 'application/vnd.apple.mpegurl; charset=utf-8');
+          res.end(shared.body);
+          return;
+        }
+      } catch {
+        // Fall through to fresh fetch on coalesced miss
+      }
+    }
   }
 
   const controller = new AbortController();
-  const abortTimer = setTimeout(() => controller.abort(), 22000);
+  const abortTimer = setTimeout(() => controller.abort(), 20000);
   let headerReceived = false;
   let pipingStarted = false;
+  let resolveShared = null;
 
   const onClose = () => {
-    if (!res.writableEnded) {
+    if (!res.writableEnded && !resolveShared) {
       controller.abort();
     }
   };
@@ -69,11 +96,20 @@ export default async function handler(req, res) {
       headers.Range = range.trim();
     }
 
+    if (req.method === 'GET' && isPlaylistHint && !getInFlightManifest(cacheKey)) {
+      const sharedPromise = new Promise((resolve) => {
+        resolveShared = resolve;
+      });
+      setInFlightManifest(cacheKey, sharedPromise);
+    }
+
     const { response, finalUrl } = await resilientStreamFetch(rawUrl, headers, controller.signal);
     headerReceived = true;
     clearTimeout(abortTimer);
 
     if (!response.ok && response.status !== 206) {
+      resolveShared?.(null);
+      resolveShared = null;
       sendJson(res, response.status, {
         error: `سێرڤەری پەخش وەڵامی ${response.status}ی گەڕاندەوە`,
       });
@@ -81,6 +117,8 @@ export default async function handler(req, res) {
     }
 
     if (req.method === 'HEAD') {
+      resolveShared?.(null);
+      resolveShared = null;
       res.statusCode = response.status;
       const ct = response.headers.get('content-type');
       if (ct) res.setHeader('Content-Type', ct);
@@ -101,6 +139,8 @@ export default async function handler(req, res) {
     if (looksLikeM3u8 || isTextLike) {
       const text = await response.text();
       if (text.length > 4 * 1024 * 1024) {
+        resolveShared?.(null);
+        resolveShared = null;
         sendJson(res, 502, { error: 'لیستی HLS زۆر گەورەیە' });
         return;
       }
@@ -116,20 +156,27 @@ export default async function handler(req, res) {
           fullProxy
         );
         setCachedPlaylist(cacheKey, rewritten, allowDirectHttps);
+        resolveShared?.({ kind: 'm3u8', body: rewritten, directSegments: allowDirectHttps });
+        resolveShared = null;
+        res.setHeader('Cache-Control', MANIFEST_CACHE_HEADER);
         res.statusCode = 200;
         res.setHeader('Content-Type', 'application/vnd.apple.mpegurl; charset=utf-8');
         res.end(rewritten);
         return;
       }
+      resolveShared?.(null);
+      resolveShared = null;
       res.statusCode = response.status;
       res.setHeader('Content-Type', upstreamContentType || 'text/plain; charset=utf-8');
       res.end(text);
       return;
     }
 
+    resolveShared?.(null);
+    resolveShared = null;
     res.statusCode = response.status;
-    if (/\.(ts|m4s|aac)(\?|$|#)/i.test(finalUrl)) {
-      res.setHeader('Cache-Control', 'public, max-age=30, stale-while-revalidate=30');
+    if (/\.(ts|m4s|aac|m4v|key)(\?|$|#)/i.test(finalUrl)) {
+      res.setHeader('Cache-Control', SEGMENT_CACHE_HEADER);
     }
     if (upstreamContentType) {
       res.setHeader('Content-Type', upstreamContentType);
@@ -170,6 +217,8 @@ export default async function handler(req, res) {
     nodeStream.pipe(res);
   } catch (err) {
     clearTimeout(abortTimer);
+    resolveShared?.(null);
+    resolveShared = null;
     if (controller.signal.aborted && headerReceived) {
       if (!res.writableEnded) res.end();
       return;
@@ -181,6 +230,7 @@ export default async function handler(req, res) {
       res.end();
     }
   } finally {
+    resolveShared?.(null);
     if (!pipingStarted) {
       res.off('close', onClose);
     }

@@ -163,18 +163,25 @@ export default function App() {
     [rawChannels, channelOrder]
   );
 
-  // Exclude channels belonging to locked groups until unlocked for this session
+  const lockedGroupNamesSet = useMemo(() => {
+    const set = new Set<string>();
+    for (const grp of channelGroups) {
+      if (grp.isLocked && !unlockedGroupIds.has(grp.id)) {
+        set.add(grp.name.trim().toLowerCase());
+      }
+    }
+    return set;
+  }, [channelGroups, unlockedGroupIds]);
+
+  // Exclude channels belonging to locked groups until unlocked for this session (O(1) per channel)
   const unlockedChannels = useMemo(
     () =>
-      orderedChannels.filter(
-        (ch) =>
-          !isGroupCurrentlyLocked(
-            formatCategoryLabel(ch.category),
-            channelGroups,
-            unlockedGroupIds
-          )
-      ),
-    [orderedChannels, channelGroups, unlockedGroupIds]
+      lockedGroupNamesSet.size === 0
+        ? orderedChannels
+        : orderedChannels.filter(
+            (ch) => !lockedGroupNamesSet.has(formatCategoryLabel(ch.category).toLowerCase())
+          ),
+    [orderedChannels, lockedGroupNamesSet]
   );
 
   const isAdminUser = Boolean(
@@ -208,28 +215,13 @@ export default function App() {
     return unsub;
   }, []);
 
-  // Real-time Firestore channel + media sync (excludes legacy pre-added demo channels)
+  // Real-time public Firestore catalog sync — subscribes ONCE per session so auth changes never re-download 15k+ channels
   useEffect(() => {
     const unsubChannels = subscribeChannels((cloudChannels) => {
       const userChannels = cloudChannels.filter(
         (ch) => !LEGACY_SEED_CHANNEL_IDS.has(ch.id)
       );
       setIndividualChannels(userChannels);
-
-      const isAdmin =
-        user?.email && user.email.toLowerCase() === ADMIN_EMAIL.toLowerCase();
-      if (isAdmin && !cleanedLegacyRef.current) {
-        const legacyIds = cloudChannels
-          .filter((ch) => LEGACY_SEED_CHANNEL_IDS.has(ch.id))
-          .map((ch) => ch.id);
-        if (legacyIds.length > 0) {
-          cleanedLegacyRef.current = true;
-          void deleteChannelsByIds(legacyIds).catch((err) => {
-            cleanedLegacyRef.current = false;
-            console.warn('Could not clean legacy demo channels:', err);
-          });
-        }
-      }
     });
     const unsubPacks = subscribeChannelPacks((unpacked, packIds) => {
       setPackedChannels(unpacked);
@@ -243,17 +235,37 @@ export default function App() {
         setMediaItems(cloudMedia);
       }
     });
-    const unsubDevice = subscribeDeviceRecord(deviceId, (rec) => {
-      setDeviceRecord(rec);
-    });
     return () => {
       unsubChannels();
       unsubPacks();
       unsubGroups();
       unsubMedia();
-      unsubDevice();
     };
-  }, [deviceId, user]);
+  }, []);
+
+  // Per-device activation subscription
+  useEffect(() => {
+    return subscribeDeviceRecord(deviceId, (rec) => {
+      setDeviceRecord(rec);
+    });
+  }, [deviceId]);
+
+  // One-time admin cleanup for any legacy demo channels
+  useEffect(() => {
+    const isAdmin =
+      user?.email && user.email.toLowerCase() === ADMIN_EMAIL.toLowerCase();
+    if (!isAdmin || cleanedLegacyRef.current || individualChannels.length === 0) return;
+    const legacyIds = individualChannels
+      .filter((ch) => LEGACY_SEED_CHANNEL_IDS.has(ch.id))
+      .map((ch) => ch.id);
+    if (legacyIds.length > 0) {
+      cleanedLegacyRef.current = true;
+      void deleteChannelsByIds(legacyIds).catch((err) => {
+        cleanedLegacyRef.current = false;
+        console.warn('Could not clean legacy demo channels:', err);
+      });
+    }
+  }, [user, individualChannels]);
 
   // Load saved per-device channel ordering from cloud once on mount
   useEffect(() => {
@@ -282,15 +294,16 @@ export default function App() {
     };
   }, [deviceId]);
 
-  // Live online viewer presence heartbeat (60s cadence, quota-safe)
+  // Live online viewer presence heartbeat (120s cadence, skips background tabs to protect quota under heavy traffic)
   useEffect(() => {
     const sid = sessionIdRef.current;
     const dtype = deviceTypeRef.current;
     const sendPing = () => {
+      if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
       void pingPresence(sid, dtype, view, deviceId);
     };
     sendPing();
-    const timer = window.setInterval(sendPing, 60000);
+    const timer = window.setInterval(sendPing, 120000);
     const onUnload = () => {
       void removePresence(sid);
     };
