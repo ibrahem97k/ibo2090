@@ -11,7 +11,7 @@ import {
   Upload,
   Users,
 } from 'lucide-react';
-import { type FormEvent, useEffect, useMemo, useState } from 'react';
+import { type FormEvent, useEffect, useMemo, useRef, useState } from 'react';
 import firebaseConfig from '../../firebase-applet-config.json';
 import {
   deleteAllChannelPacks,
@@ -97,6 +97,7 @@ export function AdminView({
   const [confirmClearAll, setConfirmClearAll] = useState(false);
   const [chSearch, setChSearch] = useState('');
   const [chVisibleLimit, setChVisibleLimit] = useState(100);
+  const adminLoadMoreRef = useRef<HTMLDivElement | null>(null);
   const [authBusy, setAuthBusy] = useState(false);
   const [authError, setAuthError] = useState<string | null>(null);
   const [unauthorizedHost, setUnauthorizedHost] = useState<string | null>(null);
@@ -134,6 +135,23 @@ export function AdminView({
     () => filteredAdminChannels.slice(0, chVisibleLimit),
     [filteredAdminChannels, chVisibleLimit]
   );
+
+  useEffect(() => {
+    if (activeTab !== 'channels') return;
+    if (chVisibleLimit >= filteredAdminChannels.length) return;
+    const node = adminLoadMoreRef.current;
+    if (!node || typeof IntersectionObserver === 'undefined') return;
+    const observer = new IntersectionObserver(
+      (entries) => {
+        if (entries.some((e) => e.isIntersecting)) {
+          setChVisibleLimit((n) => Math.min(filteredAdminChannels.length, n + 150));
+        }
+      },
+      { rootMargin: '400px 0px' }
+    );
+    observer.observe(node);
+    return () => observer.disconnect();
+  }, [activeTab, chVisibleLimit, filteredAdminChannels.length]);
 
   const handleSignInClick = async () => {
     setAuthError(null);
@@ -660,22 +678,16 @@ export function AdminView({
             </div>
 
             {filteredAdminChannels.length > chVisibleLimit && (
-              <div className="p-4 border-t border-white/10 flex justify-center">
-                <button
-                  type="button"
-                  onClick={() => setChVisibleLimit((n) => n + 150)}
-                  className="min-h-[42px] px-5 rounded-xl bg-[#171B22] hover:bg-[#222731] border border-white/12 text-xs font-semibold text-neutral-100"
-                >
-                  پیشاندانی زیاتر ({(filteredAdminChannels.length - chVisibleLimit).toLocaleString('en-US')} ماوە)
-                </button>
-              </div>
+              <div ref={adminLoadMoreRef} aria-hidden="true" className="h-8 w-full" />
             )}
           </div>
         </div>
       )}
 
       {/* Custom Groups & Password Locks */}
-      {activeTab === 'groups' && <AdminGroupsPanel channels={channels} groups={groups} />}
+      {activeTab === 'groups' && (
+        <AdminGroupsPanel channels={channels} groups={groups} packIds={channelPackIds} />
+      )}
 
       {/* Import Sources (Xtream, Forever, M3U URL, M3U File) */}
       {activeTab === 'import' && (

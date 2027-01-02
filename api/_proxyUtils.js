@@ -37,6 +37,10 @@ export function isPrivateIp(ip) {
   return true;
 }
 
+const DNS_CACHE_MAX = 500;
+const DNS_CACHE_TTL_MS = 60000;
+const dnsValidCache = new Map();
+
 export async function validateExternalUrl(rawUrl) {
   let parsed;
   try {
@@ -56,14 +60,19 @@ export async function validateExternalUrl(rawUrl) {
       throw new Error('دەستگەیشتن بە تۆڕی ناوخۆیی ڕێگەپێدراو نییە');
     }
   } else {
-    try {
-      const addresses = await dns.lookup(hostname, { all: true });
-      if (!addresses.length || addresses.some((a) => isPrivateIp(a.address))) {
-        throw new Error('ناونیشانی سێرڤەر ڕێگەپێدراو نییە');
+    const cachedAt = dnsValidCache.get(hostname);
+    if (!cachedAt || Date.now() > cachedAt) {
+      try {
+        const addresses = await dns.lookup(hostname, { all: true });
+        if (!addresses.length || addresses.some((a) => isPrivateIp(a.address))) {
+          throw new Error('ناونیشانی سێرڤەر ڕێگەپێدراو نییە');
+        }
+        dnsValidCache.set(hostname, Date.now() + DNS_CACHE_TTL_MS);
+        pruneCache(dnsValidCache, DNS_CACHE_MAX);
+      } catch (err) {
+        if (err instanceof Error && err.message.includes('ڕێگەپێدراو')) throw err;
+        throw new Error('نەتوانرا ناونیشانی سێرڤەر بدۆزرێتەوە');
       }
-    } catch (err) {
-      if (err instanceof Error && err.message.includes('ڕێگەپێدراو')) throw err;
-      throw new Error('نەتوانرا ناونیشانی سێرڤەر بدۆزرێتەوە');
     }
   }
   return parsed;
@@ -79,8 +88,8 @@ const REDIRECT_CACHE_MAX = 200;
 const REDIRECT_CACHE_TTL_MS = 30000;
 const redirectCache = new Map();
 
-const PLAYLIST_CACHE_MAX = 100;
-const PLAYLIST_CACHE_TTL_MS = 2000;
+const PLAYLIST_CACHE_MAX = 200;
+const PLAYLIST_CACHE_TTL_MS = 4000;
 const playlistCache = new Map();
 
 function pruneCache(map, maxEntries) {
@@ -203,7 +212,7 @@ export async function resilientStreamFetch(rawUrl, baseHeaders, signal) {
         return result;
       }
       await result.response.body?.cancel?.().catch(() => {});
-      await new Promise((r) => setTimeout(r, 150));
+      await new Promise((r) => setTimeout(r, 80));
     } catch (err) {
       lastError = err;
       if (signal?.aborted) throw err;
@@ -211,7 +220,7 @@ export async function resilientStreamFetch(rawUrl, baseHeaders, signal) {
         throw err;
       }
       if (attempt < IPTV_USER_AGENTS.length - 1) {
-        await new Promise((r) => setTimeout(r, 150));
+        await new Promise((r) => setTimeout(r, 80));
       }
     }
   }

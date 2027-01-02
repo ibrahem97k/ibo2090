@@ -1,6 +1,7 @@
 import { FolderPlus, KeyRound, Lock, LockOpen, RefreshCw, Trash2 } from 'lucide-react';
 import { type FormEvent, useMemo, useState } from 'react';
 import {
+  deleteChannelsInCategory,
   ensureChannelGroupsExist,
   removeChannelGroup,
   saveChannelGroup,
@@ -13,9 +14,10 @@ import { formatCategoryLabel } from '../utils/iptvParser';
 interface AdminGroupsPanelProps {
   channels: Channel[];
   groups: ChannelGroup[];
+  packIds?: string[];
 }
 
-export function AdminGroupsPanel({ channels, groups }: AdminGroupsPanelProps) {
+export function AdminGroupsPanel({ channels, groups, packIds = [] }: AdminGroupsPanelProps) {
   const [newName, setNewName] = useState('');
   const [newPassword, setNewPassword] = useState('');
   const [busy, setBusy] = useState(false);
@@ -24,6 +26,7 @@ export function AdminGroupsPanel({ channels, groups }: AdminGroupsPanelProps) {
 
   const [editingGroupId, setEditingGroupId] = useState<string | null>(null);
   const [lockPasswordInput, setLockPasswordInput] = useState('');
+  const [confirmDeleteKey, setConfirmDeleteKey] = useState<string | null>(null);
 
   const channelCounts = useMemo(() => {
     const map = new Map<string, number>();
@@ -151,13 +154,36 @@ export function AdminGroupsPanel({ channels, groups }: AdminGroupsPanelProps) {
     }
   };
 
-  const handleDeleteGroup = async (group: ChannelGroup) => {
+  const handleConfirmDeleteGroup = async (group: ChannelGroup) => {
     setFeedback(null);
     setErrorMsg(null);
     setBusy(true);
     try {
+      const removedChannels = await deleteChannelsInCategory(group.name, channels, packIds);
       await removeChannelGroup(group.id);
-      setFeedback(`کۆمەڵەی "${group.name}" سڕایەوە.`);
+      setConfirmDeleteKey(null);
+      setFeedback(
+        removedChannels > 0
+          ? `کۆمەڵەی "${group.name}" و ${removedChannels.toLocaleString('en-US')} کەنال بە تەواوی سڕانەوە.`
+          : `کۆمەڵەی "${group.name}" سڕایەوە.`
+      );
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : 'هەڵە لە سڕینەوەی کۆمەڵە.');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleConfirmDeleteUnsyncedCategory = async (categoryName: string) => {
+    setFeedback(null);
+    setErrorMsg(null);
+    setBusy(true);
+    try {
+      const removedChannels = await deleteChannelsInCategory(categoryName, channels, packIds);
+      setConfirmDeleteKey(null);
+      setFeedback(
+        `کۆمەڵەی "${categoryName}" و ${removedChannels.toLocaleString('en-US')} کەنال بە تەواوی سڕانەوە.`
+      );
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : 'هەڵە لە سڕینەوەی کۆمەڵە.');
     } finally {
@@ -297,15 +323,40 @@ export function AdminGroupsPanel({ channels, groups }: AdminGroupsPanelProps) {
                       </button>
                     )}
 
-                    <button
-                      type="button"
-                      disabled={busy}
-                      onClick={() => void handleDeleteGroup(grp)}
-                      aria-label={`سڕینەوەی کۆمەڵەی ${grp.name}`}
-                      className="min-w-[38px] min-h-[38px] rounded-xl bg-white/5 hover:bg-red-500/20 text-neutral-400 hover:text-red-400 flex items-center justify-center"
-                    >
-                      <Trash2 className="w-4 h-4" />
-                    </button>
+                    {confirmDeleteKey === `grp:${grp.id}` ? (
+                      <div className="flex items-center gap-1.5">
+                        <button
+                          type="button"
+                          disabled={busy}
+                          onClick={() => void handleConfirmDeleteGroup(grp)}
+                          className="min-h-[38px] px-3 rounded-xl bg-red-600 hover:bg-red-500 text-white text-xs font-bold whitespace-nowrap disabled:opacity-60"
+                        >
+                          {busy
+                            ? 'دەسڕدرێتەوە...'
+                            : count > 0
+                              ? `سڕینەوە + ${count.toLocaleString('en-US')} کەنال`
+                              : 'دڵنیایت؟ بیسڕەوە'}
+                        </button>
+                        <button
+                          type="button"
+                          disabled={busy}
+                          onClick={() => setConfirmDeleteKey(null)}
+                          className="min-h-[38px] px-2.5 rounded-xl bg-white/10 hover:bg-white/20 text-neutral-200 text-xs font-semibold"
+                        >
+                          پاشگەزبوونەوە
+                        </button>
+                      </div>
+                    ) : (
+                      <button
+                        type="button"
+                        disabled={busy}
+                        onClick={() => setConfirmDeleteKey(`grp:${grp.id}`)}
+                        aria-label={`سڕینەوەی کۆمەڵەی ${grp.name}`}
+                        className="min-w-[38px] min-h-[38px] rounded-xl bg-white/5 hover:bg-red-500/20 text-neutral-400 hover:text-red-400 flex items-center justify-center"
+                      >
+                        <Trash2 className="w-4 h-4" />
+                      </button>
+                    )}
                   </div>
                 </div>
 
@@ -334,6 +385,70 @@ export function AdminGroupsPanel({ channels, groups }: AdminGroupsPanelProps) {
           })
         )}
       </div>
+
+      {/* Unsynced categories present inside imported channels — deletable directly */}
+      {unsyncedCategoryNames.length > 0 && (
+        <div className="bg-[#111419] border border-white/10 rounded-2xl overflow-hidden divide-y divide-white/6">
+          <div className="px-5 py-3.5 flex items-center justify-between gap-2">
+            <h3 className="text-sm font-bold text-white">
+              کۆمەڵەکانی ناو کەنالە هاوردەکراوەکان ({unsyncedCategoryNames.length})
+            </h3>
+            <span className="text-[11px] text-neutral-400">
+              دەتوانیت ڕاستەوخۆ هەر کۆمەڵەیەک لەگەڵ کەنالەکانی بسڕیتەوە
+            </span>
+          </div>
+          {unsyncedCategoryNames.map((catName) => {
+            const count = channelCounts.get(catName.trim().toLowerCase()) || 0;
+            const delKey = `cat:${catName.trim().toLowerCase()}`;
+            return (
+              <div
+                key={delKey}
+                className="px-5 py-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3"
+              >
+                <div className="min-w-0">
+                  <div className="text-sm font-bold text-white truncate">{catName}</div>
+                  <div className="text-xs text-neutral-400">
+                    {count.toLocaleString('en-US')} کەنال
+                  </div>
+                </div>
+                {confirmDeleteKey === delKey ? (
+                  <div className="flex items-center gap-1.5 shrink-0">
+                    <button
+                      type="button"
+                      disabled={busy}
+                      onClick={() => void handleConfirmDeleteUnsyncedCategory(catName)}
+                      className="min-h-[38px] px-3 rounded-xl bg-red-600 hover:bg-red-500 text-white text-xs font-bold whitespace-nowrap disabled:opacity-60"
+                    >
+                      {busy
+                        ? 'دەسڕدرێتەوە...'
+                        : `سڕینەوە + ${count.toLocaleString('en-US')} کەنال`}
+                    </button>
+                    <button
+                      type="button"
+                      disabled={busy}
+                      onClick={() => setConfirmDeleteKey(null)}
+                      className="min-h-[38px] px-2.5 rounded-xl bg-white/10 hover:bg-white/20 text-neutral-200 text-xs font-semibold"
+                    >
+                      پاشگەزبوونەوە
+                    </button>
+                  </div>
+                ) : (
+                  <button
+                    type="button"
+                    disabled={busy}
+                    onClick={() => setConfirmDeleteKey(delKey)}
+                    aria-label={`سڕینەوەی کۆمەڵەی ${catName}`}
+                    className="min-h-[38px] px-3.5 rounded-xl bg-white/5 hover:bg-red-500/20 text-neutral-300 hover:text-red-400 text-xs font-semibold inline-flex items-center gap-1.5 shrink-0"
+                  >
+                    <Trash2 className="w-3.5 h-3.5" />
+                    سڕینەوە
+                  </button>
+                )}
+              </div>
+            );
+          })}
+        </div>
+      )}
     </div>
   );
 }

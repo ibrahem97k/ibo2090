@@ -134,6 +134,46 @@ export function unpackChannelPack(
   return result;
 }
 
+export function removeCategoryFromPackPayload(
+  payload: string,
+  categoryName: string,
+  normalizeCategory: (raw: string) => string = (raw) => raw.trim()
+): { payload: string; count: number; removed: number } {
+  const targetKey = normalizeCategory(categoryName).trim().toLowerCase();
+  if (!payload || payload.length < 2 || !targetKey) {
+    return { payload, count: 0, removed: 0 };
+  }
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(payload);
+  } catch {
+    return { payload, count: 0, removed: 0 };
+  }
+  if (!Array.isArray(parsed)) {
+    return { payload, count: 0, removed: 0 };
+  }
+  const kept: unknown[] = [];
+  let removed = 0;
+  for (let i = 0; i < parsed.length; i++) {
+    const item = parsed[i];
+    if (!Array.isArray(item) || item.length < 6) {
+      removed++;
+      continue;
+    }
+    const itemKey = normalizeCategory(String(item[3] ?? '')).trim().toLowerCase();
+    if (itemKey === targetKey) {
+      removed++;
+    } else {
+      kept.push(item);
+    }
+  }
+  return {
+    payload: kept.length > 0 ? JSON.stringify(kept) : '[]',
+    count: kept.length,
+    removed,
+  };
+}
+
 export function getMaxChannelNumber(channels: Pick<Channel, 'channelNumber'>[]): number {
   let max = 0;
   for (let i = 0; i < channels.length; i++) {

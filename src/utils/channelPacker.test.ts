@@ -2,8 +2,18 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { compactXtreamStreams, filterCompactM3u } from '../../api/_proxyUtils.js';
 import type { ParsedChannelDraft } from '../types';
-import { getMaxChannelNumber, packChannels, unpackChannelPack } from './channelPacker';
-import { parseForeverChannelLines, parseM3U, parseXtreamLiveStreams } from './iptvParser';
+import {
+  getMaxChannelNumber,
+  packChannels,
+  removeCategoryFromPackPayload,
+  unpackChannelPack,
+} from './channelPacker';
+import {
+  formatCategoryLabel,
+  parseForeverChannelLines,
+  parseM3U,
+  parseXtreamLiveStreams,
+} from './iptvParser';
 
 test('packChannels splits large lists into Firestore-safe UTF-8 packs and round-trips Kurdish titles', () => {
   const drafts: ParsedChannelDraft[] = Array.from({ length: 4200 }, (_, i) => ({
@@ -107,4 +117,52 @@ test('proxy pagination slices Xtream and M3U catalogs accurately with offset', (
   assert.equal(m2.truncated, false);
   assert.equal(parseM3U(m2.content).length, 3);
   assert.equal(parseM3U(m2.content)[0].title, 'M3U 5');
+});
+
+test('removeCategoryFromPackPayload deletes only matching group entries and reports empty packs', () => {
+  const drafts: ParsedChannelDraft[] = [
+    {
+      title: 'Kurdistan TV',
+      streamUrl: 'http://s.test/1.m3u8',
+      logoUrl: '',
+      category: 'کوردستان',
+      quality: '4K',
+      sourceType: 'xtream',
+    },
+    {
+      title: 'VIP Movie 1',
+      streamUrl: 'http://s.test/2.m3u8',
+      logoUrl: '',
+      category: 'VIP',
+      quality: 'FHD',
+      sourceType: 'xtream',
+    },
+    {
+      title: 'Sports Live',
+      streamUrl: 'http://s.test/3.m3u8',
+      logoUrl: '',
+      category: 'وەرزش',
+      quality: 'HD',
+      sourceType: 'xtream',
+    },
+  ];
+  const [pack] = packChannels(drafts, 1);
+
+  const afterVip = removeCategoryFromPackPayload(pack.payload, 'vip', formatCategoryLabel);
+  assert.equal(afterVip.removed, 1);
+  assert.equal(afterVip.count, 2);
+  const unpacked = unpackChannelPack('pk-1', afterVip.payload, '2027-01-01T00:00:00Z', '2027-01-01T00:00:00Z');
+  assert.deepEqual(
+    unpacked.map((c) => c.title),
+    ['Kurdistan TV', 'Sports Live']
+  );
+
+  const afterKu = removeCategoryFromPackPayload(afterVip.payload, 'کوردستان', formatCategoryLabel);
+  assert.equal(afterKu.removed, 1);
+  assert.equal(afterKu.count, 1);
+
+  const afterAll = removeCategoryFromPackPayload(afterKu.payload, 'وەرزش', formatCategoryLabel);
+  assert.equal(afterAll.removed, 1);
+  assert.equal(afterAll.count, 0);
+  assert.equal(afterAll.payload, '[]');
 });

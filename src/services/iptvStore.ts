@@ -29,9 +29,17 @@ import type {
   PlanKey,
   PresenceSession,
 } from '../types';
-import { packChannels, unpackChannelPack } from '../utils/channelPacker';
+import {
+  packChannels,
+  removeCategoryFromPackPayload,
+  unpackChannelPack,
+} from '../utils/channelPacker';
 import { slugifyGroupId } from '../utils/groupLock';
-import { calculateExpiryIso, generateActivationCode } from '../utils/iptvParser';
+import {
+  calculateExpiryIso,
+  formatCategoryLabel,
+  generateActivationCode,
+} from '../utils/iptvParser';
 
 function toIsoString(val: unknown): string {
   if (!val) return new Date().toISOString();
@@ -294,6 +302,82 @@ export async function deleteAllChannelPacks(packIds: string[]): Promise<number> 
     }
   }
   return deleted;
+}
+
+export async function deleteChannelsInCategory(
+  categoryName: string,
+  channels: Channel[],
+  packIds: string[] = []
+): Promise<number> {
+  const targetKey = formatCategoryLabel(categoryName).trim().toLowerCase();
+  if (!targetKey) return 0;
+
+  const individualIds: string[] = [];
+  const affectedPackIds = new Set<string>();
+  const knownPackIds = new Set(packIds.filter(Boolean));
+
+  for (const ch of channels) {
+    const chKey = formatCategoryLabel(ch.category).trim().toLowerCase();
+    if (chKey !== targetKey) continue;
+    if (ch.id.includes('__')) {
+      const packId = ch.id.split('__')[0];
+      if (packId && (knownPackIds.size === 0 || knownPackIds.has(packId))) {
+        affectedPackIds.add(packId);
+      }
+    } else {
+      individualIds.push(ch.id);
+    }
+  }
+
+  let totalRemoved = 0;
+  if (individualIds.length > 0) {
+    totalRemoved += await deleteChannelsByIds(individualIds);
+  }
+
+  const packList = Array.from(affectedPackIds);
+  const PACK_BATCH_SIZE = 4;
+  for (let i = 0; i < packList.length; i += PACK_BATCH_SIZE) {
+    const chunk = packList.slice(i, i + PACK_BATCH_SIZE);
+    const snaps = await Promise.all(
+      chunk.map((id) => getDoc(doc(db, 'channelPacks', id)))
+    );
+    const batch = writeBatch(db);
+    let batchHasOps = false;
+    let chunkRemoved = 0;
+
+    snaps.forEach((snap, idx) => {
+      if (!snap.exists()) return;
+      const data = snap.data();
+      const rawPayload = typeof data.payload === 'string' ? data.payload : '';
+      if (!rawPayload) return;
+      const res = removeCategoryFromPackPayload(rawPayload, categoryName, formatCategoryLabel);
+      if (res.removed === 0) return;
+
+      const ref = doc(db, 'channelPacks', chunk[idx]);
+      if (res.count === 0) {
+        batch.delete(ref);
+      } else {
+        batch.update(ref, {
+          count: res.count,
+          payload: res.payload,
+          updatedAt: serverTimestamp(),
+        });
+      }
+      batchHasOps = true;
+      chunkRemoved += res.removed;
+    });
+
+    if (batchHasOps) {
+      try {
+        await batch.commit();
+        totalRemoved += chunkRemoved;
+      } catch (error) {
+        handleFirestoreError(error, OperationType.UPDATE, 'channelPacks');
+      }
+    }
+  }
+
+  return totalRemoved;
 }
 
 export async function importChannelBatch(

@@ -56,6 +56,10 @@ function isPrivateIp(ip: string): boolean {
   return true;
 }
 
+const DNS_CACHE_MAX = 500;
+const DNS_CACHE_TTL_MS = 60000;
+const dnsValidCache = new Map<string, number>();
+
 export async function validateExternalUrl(rawUrl: string): Promise<URL> {
   let parsed: URL;
   try {
@@ -75,14 +79,19 @@ export async function validateExternalUrl(rawUrl: string): Promise<URL> {
       throw new Error('دەستگەیشتن بە تۆڕی ناوخۆیی ڕێگەپێدراو نییە');
     }
   } else {
-    try {
-      const addresses = await dns.lookup(hostname, { all: true });
-      if (!addresses.length || addresses.some((a) => isPrivateIp(a.address))) {
-        throw new Error('ناونیشانی سێرڤەر ڕێگەپێدراو نییە');
+    const cachedAt = dnsValidCache.get(hostname);
+    if (!cachedAt || Date.now() > cachedAt) {
+      try {
+        const addresses = await dns.lookup(hostname, { all: true });
+        if (!addresses.length || addresses.some((a) => isPrivateIp(a.address))) {
+          throw new Error('ناونیشانی سێرڤەر ڕێگەپێدراو نییە');
+        }
+        dnsValidCache.set(hostname, Date.now() + DNS_CACHE_TTL_MS);
+        pruneMap(dnsValidCache, DNS_CACHE_MAX);
+      } catch (err) {
+        if (err instanceof Error && err.message.includes('ڕێگەپێدراو')) throw err;
+        throw new Error('نەتوانرا ناونیشانی سێرڤەر بدۆزرێتەوە');
       }
-    } catch (err) {
-      if (err instanceof Error && err.message.includes('ڕێگەپێدراو')) throw err;
-      throw new Error('نەتوانرا ناونیشانی سێرڤەر بدۆزرێتەوە');
     }
   }
   return parsed;
@@ -98,8 +107,8 @@ const REDIRECT_CACHE_MAX = 200;
 const REDIRECT_CACHE_TTL_MS = 30000;
 const redirectCache = new Map<string, { target: string; expiresAt: number }>();
 
-const PLAYLIST_CACHE_MAX = 100;
-const PLAYLIST_CACHE_TTL_MS = 2000;
+const PLAYLIST_CACHE_MAX = 200;
+const PLAYLIST_CACHE_TTL_MS = 4000;
 const playlistCache = new Map<
   string,
   { body: string; directSegments: boolean; expiresAt: number }
@@ -181,7 +190,7 @@ async function resilientStreamFetch(
         return result;
       }
       await result.response.body?.cancel?.().catch(() => {});
-      await new Promise((r) => setTimeout(r, 150));
+      await new Promise((r) => setTimeout(r, 80));
     } catch (err) {
       lastError = err;
       if (signal.aborted) throw err;
@@ -189,7 +198,7 @@ async function resilientStreamFetch(
         throw err;
       }
       if (attempt < IPTV_USER_AGENTS.length - 1) {
-        await new Promise((r) => setTimeout(r, 150));
+        await new Promise((r) => setTimeout(r, 80));
       }
     }
   }
@@ -724,6 +733,9 @@ export async function handleStreamProxy(req: ProxyRequest, res: ProxyResponse): 
     }
 
     res.statusCode = response.status;
+    if (/\.(ts|m4s|aac)(\?|$|#)/i.test(finalUrl)) {
+      res.setHeader('Cache-Control', 'public, max-age=30, stale-while-revalidate=30');
+    }
     if (upstreamContentType) {
       res.setHeader('Content-Type', upstreamContentType);
     } else if (/\.ts(\?|$|#)/i.test(finalUrl)) {

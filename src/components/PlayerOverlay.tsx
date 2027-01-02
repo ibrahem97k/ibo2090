@@ -63,7 +63,10 @@ export function PlayerOverlay({
   const mediaVideoRef = useRef<HTMLVideoElement | null>(null);
   const mediaHlsRef = useRef<Hls | null>(null);
   const osdListRef = useRef<HTMLDivElement | null>(null);
+  const osdSentinelRef = useRef<HTMLDivElement | null>(null);
   const initialChannelIdRef = useRef<string | null>(activeChannel?.id ?? null);
+  const lastTapTimeRef = useRef(0);
+  const singleTapTimerRef = useRef<number | null>(null);
 
   const isLiveMode = Boolean(activeChannel);
 
@@ -75,18 +78,19 @@ export function PlayerOverlay({
   const [selectedSlotIndex, setSelectedSlotIndex] = useState(0);
   const [mutedSlots, setMutedSlots] = useState<boolean[]>([false, true, true, true]);
 
-  // Guide / Sidebar state: open immediately on desktop in Live mode
-  const [guideOpen, setGuideOpen] = useState(() =>
-    Boolean(activeChannel) && isDesktopViewport()
-  );
+  // Always start full-screen with the guide closed on Mobile, Desktop, and Smart TV; press OK/Enter or tap Channels for the satellite overlay
+  const [guideOpen, setGuideOpen] = useState(false);
   const [selectedCategory, setSelectedCategory] = useState('هەمووی');
   const [searchQuery, setSearchQuery] = useState('');
   const [highlightedIndex, setHighlightedIndex] = useState(0);
+  const [guideVisibleLimit, setGuideVisibleLimit] = useState(80);
 
   // Shared UI state
-  const [isFullscreen, setIsFullscreen] = useState(false);
+  const [isFullscreen, setIsFullscreen] = useState(() =>
+    typeof document !== 'undefined' ? Boolean(document.fullscreenElement) : false
+  );
 
-  // Media (movie/series) single-player state
+  // Shared control bar visibility (auto-hides in single-view live/media so the video stays edge-to-edge)
   const [infoVisible, setInfoVisible] = useState(true);
   const [mediaMuted, setMediaMuted] = useState(false);
   const [mediaError, setMediaError] = useState<string | null>(null);
@@ -105,7 +109,7 @@ export function PlayerOverlay({
       setSlots(resizeMultiViewSlots([activeChannel], channels, layout));
       setSelectedSlotIndex(0);
       setMutedSlots([false, true, true, true]);
-      setGuideOpen(isDesktopViewport());
+      setGuideOpen(false);
     }
   }, [activeChannel, channels, layout]);
 
@@ -160,10 +164,45 @@ export function PlayerOverlay({
     });
   }, [channels, selectedCategory, searchQuery, channelIndexMap]);
 
+  useEffect(() => {
+    setGuideVisibleLimit(80);
+  }, [selectedCategory, searchQuery, guideOpen]);
+
   const guideVisibleChannels = useMemo(
-    () => filteredChannels.slice(0, 120),
-    [filteredChannels]
+    () => filteredChannels.slice(0, guideVisibleLimit),
+    [filteredChannels, guideVisibleLimit]
   );
+
+  // Continuous infinite scroll inside the Smart TV satellite OK channel guide (no "Show more" button)
+  useEffect(() => {
+    if (!guideOpen || !isLiveMode) return;
+    if (guideVisibleLimit >= filteredChannels.length) return;
+    const sentinel = osdSentinelRef.current;
+    const root = osdListRef.current;
+    if (!sentinel || !root || typeof IntersectionObserver === 'undefined') return;
+    const observer = new IntersectionObserver(
+      (entries) => {
+        if (entries.some((e) => e.isIntersecting)) {
+          setGuideVisibleLimit((n) => Math.min(filteredChannels.length, n + 120));
+        }
+      },
+      { root, rootMargin: '320px 0px' }
+    );
+    observer.observe(sentinel);
+    return () => observer.disconnect();
+  }, [guideOpen, isLiveMode, guideVisibleLimit, filteredChannels.length]);
+
+  // Auto-hide top control bar in single-view live mode for true edge-to-edge viewing
+  useEffect(() => {
+    if (!isLiveMode || guideOpen || layout > 1) {
+      setInfoVisible(true);
+      return;
+    }
+    const timer = window.setTimeout(() => {
+      setInfoVisible(false);
+    }, 3500);
+    return () => window.clearTimeout(timer);
+  }, [isLiveMode, guideOpen, layout, infoVisible, currentSlotChannel?.id]);
 
   // Keep media info bar visible briefly on episode change
   useEffect(() => {
@@ -263,18 +302,19 @@ export function PlayerOverlay({
       const hls = new Hls({
         enableWorker: false,
         lowLatencyMode: false,
-        maxBufferLength: 30,
-        maxMaxBufferLength: 60,
+        maxBufferLength: 18,
+        maxMaxBufferLength: 45,
         maxBufferHole: 0.5,
-        backBufferLength: 30,
-        manifestLoadingTimeOut: 20000,
+        backBufferLength: 15,
+        manifestLoadingTimeOut: 15000,
         manifestLoadingMaxRetry: 3,
-        manifestLoadingRetryDelay: 800,
-        levelLoadingTimeOut: 20000,
+        manifestLoadingRetryDelay: 500,
+        levelLoadingTimeOut: 15000,
         levelLoadingMaxRetry: 3,
-        fragLoadingTimeOut: 25000,
+        levelLoadingRetryDelay: 500,
+        fragLoadingTimeOut: 20000,
         fragLoadingMaxRetry: 4,
-        fragLoadingRetryDelay: 800,
+        fragLoadingRetryDelay: 500,
       });
       mediaHlsRef.current = hls;
       hls.loadSource(effectiveMediaUrl);
@@ -436,12 +476,21 @@ export function PlayerOverlay({
     [isLiveMode, channels, slots, selectedSlotIndex, activeChannel, layout, onSelectChannel]
   );
 
-  const toggleFullscreen = async () => {
-    if (!containerRef.current) return;
+  const toggleFullscreen = useCallback(async () => {
+    const container = containerRef.current;
+    if (!container) return;
     try {
       if (!document.fullscreenElement) {
-        await containerRef.current.requestFullscreen();
-        setIsFullscreen(true);
+        if (typeof container.requestFullscreen === 'function') {
+          await container.requestFullscreen();
+          setIsFullscreen(true);
+        } else {
+          // iOS Safari fallback for fullscreen video
+          const videoEl = container.querySelector('video') as
+            | (HTMLVideoElement & { webkitEnterFullscreen?: () => void })
+            | null;
+          videoEl?.webkitEnterFullscreen?.();
+        }
       } else {
         await document.exitFullscreen();
         setIsFullscreen(false);
@@ -449,7 +498,41 @@ export function PlayerOverlay({
     } catch {
       // Ignore fullscreen denial in restricted iframes
     }
-  };
+  }, []);
+
+  const handleVideoSurfaceTap = useCallback(
+    (allowToggleInfo: boolean) => {
+      const now = Date.now();
+      const elapsed = now - lastTapTimeRef.current;
+      if (elapsed > 0 && elapsed < 320) {
+        lastTapTimeRef.current = 0;
+        if (singleTapTimerRef.current !== null) {
+          window.clearTimeout(singleTapTimerRef.current);
+          singleTapTimerRef.current = null;
+        }
+        void toggleFullscreen();
+        return;
+      }
+      lastTapTimeRef.current = now;
+      if (!allowToggleInfo) return;
+      if (singleTapTimerRef.current !== null) {
+        window.clearTimeout(singleTapTimerRef.current);
+      }
+      singleTapTimerRef.current = window.setTimeout(() => {
+        singleTapTimerRef.current = null;
+        setInfoVisible((prev) => !prev);
+      }, 260);
+    },
+    [toggleFullscreen]
+  );
+
+  useEffect(() => {
+    return () => {
+      if (singleTapTimerRef.current !== null) {
+        window.clearTimeout(singleTapTimerRef.current);
+      }
+    };
+  }, []);
 
   useEffect(() => {
     const onFsChange = () => setIsFullscreen(Boolean(document.fullscreenElement));
@@ -488,7 +571,7 @@ export function PlayerOverlay({
           setGuideOpen(true);
           setInfoVisible(true);
         } else if (isLiveMode) {
-          const targetChannel = guideVisibleChannels[highlightedIndex];
+          const targetChannel = filteredChannels[highlightedIndex] || guideVisibleChannels[highlightedIndex];
           if (targetChannel) {
             loadChannelIntoActiveSlot(targetChannel);
           }
@@ -499,14 +582,19 @@ export function PlayerOverlay({
       if (guideOpen && isLiveMode) {
         if (e.key === 'ArrowDown') {
           e.preventDefault();
-          setHighlightedIndex((prev) =>
-            guideVisibleChannels.length ? (prev + 1) % guideVisibleChannels.length : 0
-          );
+          setHighlightedIndex((prev) => {
+            if (!filteredChannels.length) return 0;
+            const next = (prev + 1) % filteredChannels.length;
+            if (next >= guideVisibleLimit - 10) {
+              setGuideVisibleLimit((n) => Math.min(filteredChannels.length, n + 120));
+            }
+            return next;
+          });
         } else if (e.key === 'ArrowUp') {
           e.preventDefault();
           setHighlightedIndex((prev) =>
-            guideVisibleChannels.length
-              ? (prev - 1 + guideVisibleChannels.length) % guideVisibleChannels.length
+            filteredChannels.length
+              ? (prev - 1 + filteredChannels.length) % filteredChannels.length
               : 0
           );
         } else if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') {
@@ -544,7 +632,9 @@ export function PlayerOverlay({
   }, [
     isLiveMode,
     guideOpen,
+    filteredChannels,
     guideVisibleChannels,
+    guideVisibleLimit,
     highlightedIndex,
     availableCategories,
     selectedCategory,
@@ -584,10 +674,27 @@ export function PlayerOverlay({
         aria-modal="true"
         aria-label={`پەخشی ڕاستەوخۆی ${currentSlotChannel?.title || 'کەنالەکان'}`}
         data-testid="tv-player-overlay"
-        className="fixed inset-0 z-50 bg-[#090B0E] flex flex-col select-none"
+        className="fixed inset-0 z-50 bg-black flex flex-col select-none touch-manipulation"
+        onMouseMove={() => {
+          if (!infoVisible) setInfoVisible(true);
+        }}
+        onClick={() => {
+          if (!guideOpen) {
+            handleVideoSurfaceTap(layout === 1);
+          }
+        }}
       >
-        {/* Docked Top Control Bar (never overlaps 4-screen corner HUDs) */}
-        <header className="h-14 sm:h-16 px-3 sm:px-4 bg-[#0B0E13] border-b border-white/10 flex items-center justify-between gap-2 sm:gap-4 shrink-0">
+        {/* Top Control Bar: overlays video in single-view so channel fills 100% of screen; docked in multi-view */}
+        <header
+          onClick={(e) => e.stopPropagation()}
+          className={`h-14 sm:h-16 px-3 sm:px-4 flex items-center justify-between gap-2 sm:gap-4 shrink-0 transition-opacity duration-200 ${
+            layout === 1
+              ? `absolute top-0 inset-x-0 z-30 bg-gradient-to-b from-black/90 via-black/60 to-transparent ${
+                  infoVisible && !guideOpen ? 'opacity-100' : 'opacity-0 pointer-events-none'
+                }`
+              : 'bg-[#0B0E13] border-b border-white/10'
+          }`}
+        >
           {/* Back + Current Channel Info */}
           <div className="flex items-center gap-2.5 min-w-0">
             <button
@@ -704,9 +811,9 @@ export function PlayerOverlay({
             </button>
             <button
               type="button"
-              onClick={toggleFullscreen}
+              onClick={() => void toggleFullscreen()}
               aria-label={isFullscreen ? 'دەرچوون لە شاشەی تەواو' : 'شاشەی تەواو'}
-              className="hidden sm:flex min-w-[38px] min-h-[38px] rounded-lg bg-white/5 hover:bg-white/15 text-white items-center justify-center transition-colors"
+              className="flex min-w-[38px] min-h-[38px] rounded-lg bg-white/5 hover:bg-white/15 text-white items-center justify-center transition-colors"
             >
               {isFullscreen ? (
                 <Minimize2 className="w-4 h-4" />
@@ -733,12 +840,13 @@ export function PlayerOverlay({
 
         {/* Body: Persistent Channel Switcher Sidebar + Multi-View Video Grid */}
         <div className="flex-1 min-h-0 flex relative overflow-hidden">
-          {/* Channel List Sidebar (docked inline on desktop, slide-over drawer on mobile) */}
+          {/* Satellite OK Channel & Groups Overlay (never shrinks video!) */}
           {guideOpen && (
             <aside
               data-testid="satellite-channel-guide"
               aria-label="لیستی کەنالەکان"
-              className="absolute inset-y-0 right-0 z-20 w-[86vw] max-w-sm lg:static lg:z-auto lg:w-80 xl:w-[340px] bg-[#0B0E13] border-l border-white/10 flex flex-col shrink-0 shadow-2xl lg:shadow-none"
+              onClick={(e) => e.stopPropagation()}
+              className="absolute inset-y-0 right-0 z-40 w-[86vw] max-w-sm lg:w-96 bg-[#0B0E13]/92 backdrop-blur-md border-l border-white/12 flex flex-col shrink-0 shadow-2xl"
             >
               {/* Sidebar Header */}
               <div className="p-3 border-b border-white/10 space-y-2.5">
@@ -879,13 +987,16 @@ export function PlayerOverlay({
                     );
                   })
                 )}
+                {guideVisibleLimit < filteredChannels.length && (
+                  <div ref={osdSentinelRef} aria-hidden="true" className="h-6" />
+                )}
               </div>
 
               {/* Remote Shortcut Footer */}
               <div className="px-3 py-2 border-t border-white/10 bg-black/40 text-[11px] text-neutral-400 flex items-center justify-between gap-2">
                 <span className="truncate">↑↓ گۆڕین · OK · 1/2/4 شاشە</span>
                 <span className="font-mono tabular-nums shrink-0">
-                  {filteredChannels.length} کەنال
+                  {filteredChannels.length.toLocaleString('en-US')} کەنال
                 </span>
               </div>
             </aside>
@@ -893,11 +1004,14 @@ export function PlayerOverlay({
 
           {/* Video Wall Grid */}
           <div className="flex-1 min-w-0 min-h-0 bg-black relative">
-            {/* Backdrop tap target on mobile when drawer overlays video */}
+            {/* Backdrop tap target when satellite overlay is open */}
             {guideOpen && (
               <div
-                onClick={() => setGuideOpen(false)}
-                className="lg:hidden absolute inset-0 z-10 bg-black/50"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  setGuideOpen(false);
+                }}
+                className="absolute inset-0 z-20 bg-black/35"
                 aria-hidden="true"
               />
             )}
@@ -946,7 +1060,7 @@ export function PlayerOverlay({
       aria-modal="true"
       aria-label={`پەخشی ${mediaTitle}`}
       data-testid="tv-player-overlay"
-      className="fixed inset-0 z-50 bg-black flex flex-col select-none"
+      className="fixed inset-0 z-50 bg-black flex flex-col select-none touch-manipulation"
       onMouseMove={() => {
         if (!infoVisible) setInfoVisible(true);
       }}
@@ -955,11 +1069,12 @@ export function PlayerOverlay({
         <video
           ref={mediaVideoRef}
           className="w-full h-full object-contain bg-black"
+          preload="auto"
           playsInline
           autoPlay
           muted={mediaMuted}
           controls={false}
-          onClick={() => setInfoVisible((prev) => !prev)}
+          onClick={() => handleVideoSurfaceTap(true)}
         />
 
         {mediaLoading && !mediaError && (

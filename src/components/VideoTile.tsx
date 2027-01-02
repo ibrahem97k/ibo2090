@@ -117,26 +117,30 @@ export function VideoTile({
 
     video.addEventListener('canplay', onReady);
     video.addEventListener('playing', onReady);
+    video.addEventListener('loadeddata', onReady);
     video.addEventListener('error', onError);
 
     if (isHls && Hls.isSupported()) {
       let mediaRecovered = false;
       let networkRetried = false;
+      let triedRawFallback = false;
+      const explicitM3u8 = /\.m3u8(\?|$|#)/i.test(rawStreamUrl);
       const hls = new Hls({
         enableWorker: false,
         lowLatencyMode: false,
-        maxBufferLength: 30,
-        maxMaxBufferLength: 60,
+        maxBufferLength: 18,
+        maxMaxBufferLength: 45,
         maxBufferHole: 0.5,
-        backBufferLength: 20,
-        manifestLoadingTimeOut: 20000,
+        backBufferLength: 15,
+        manifestLoadingTimeOut: 15000,
         manifestLoadingMaxRetry: 3,
-        manifestLoadingRetryDelay: 800,
-        levelLoadingTimeOut: 20000,
+        manifestLoadingRetryDelay: 500,
+        levelLoadingTimeOut: 15000,
         levelLoadingMaxRetry: 3,
-        fragLoadingTimeOut: 25000,
+        levelLoadingRetryDelay: 500,
+        fragLoadingTimeOut: 20000,
         fragLoadingMaxRetry: 4,
-        fragLoadingRetryDelay: 800,
+        fragLoadingRetryDelay: 500,
       });
       hlsRef.current = hls;
       hls.loadSource(effectiveUrl);
@@ -164,6 +168,19 @@ export function VideoTile({
         ) {
           networkRetried = true;
           hls.startLoad();
+          return;
+        }
+        if (
+          data.details === Hls.ErrorDetails.MANIFEST_PARSING_ERROR &&
+          !explicitM3u8 &&
+          !triedRawFallback
+        ) {
+          triedRawFallback = true;
+          hls.destroy();
+          hlsRef.current = null;
+          video.src = effectiveUrl;
+          video.load();
+          attemptPlay();
           return;
         }
         hls.destroy();
@@ -236,10 +253,14 @@ export function VideoTile({
       cancelled = true;
       video.removeEventListener('canplay', onReady);
       video.removeEventListener('playing', onReady);
+      video.removeEventListener('loadeddata', onReady);
       video.removeEventListener('error', onError);
       if (hlsRef.current) {
         hlsRef.current.destroy();
         hlsRef.current = null;
+      } else {
+        video.removeAttribute('src');
+        video.load();
       }
     };
   }, [effectiveUrl, rawStreamUrl, useProxy, useFullProxy, retryToken]);
@@ -262,6 +283,7 @@ export function VideoTile({
           <video
             ref={videoRef}
             className="w-full h-full object-contain bg-black"
+            preload="auto"
             playsInline
             autoPlay
             muted={isMuted}

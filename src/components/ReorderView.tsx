@@ -1,5 +1,5 @@
 import { ArrowDown, ArrowUp, Check, RotateCcw, Star } from 'lucide-react';
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import type { Channel } from '../types';
 import { formatCategoryLabel, formatChannelNumber } from '../utils/iptvParser';
 import { ChannelLogo } from './ChannelLogo';
@@ -30,9 +30,26 @@ export function ReorderView({
   const [saving, setSaving] = useState(false);
   const [savedNotice, setSavedNotice] = useState(false);
   const [showLimit, setShowLimit] = useState(INITIAL_SHOW);
+  const loadMoreRef = useRef<HTMLDivElement | null>(null);
 
   const visible = channels.slice(0, showLimit);
   const hasMore = channels.length > showLimit;
+
+  useEffect(() => {
+    if (!hasMore) return;
+    const node = loadMoreRef.current;
+    if (!node || typeof IntersectionObserver === 'undefined') return;
+    const observer = new IntersectionObserver(
+      (entries) => {
+        if (entries.some((e) => e.isIntersecting)) {
+          setShowLimit((n) => Math.min(channels.length, n + 120));
+        }
+      },
+      { rootMargin: '400px 0px' }
+    );
+    observer.observe(node);
+    return () => observer.disconnect();
+  }, [hasMore, showLimit, channels.length]);
 
   const handleSave = async () => {
     setSaving(true);
@@ -162,15 +179,7 @@ export function ReorderView({
       </div>
 
       {hasMore && (
-        <div className="flex justify-center">
-          <button
-            type="button"
-            onClick={() => setShowLimit((n) => n + 120)}
-            className="min-h-[44px] px-6 rounded-xl bg-[#111419] hover:bg-[#171B22] border border-white/12 text-neutral-100 text-sm font-semibold transition-colors whitespace-nowrap"
-          >
-            پیشاندانی زیاتر ({channels.length - showLimit} کەنالی ماوە)
-          </button>
-        </div>
+        <div ref={loadMoreRef} aria-hidden="true" className="h-8 w-full" />
       )}
     </div>
   );

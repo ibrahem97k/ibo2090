@@ -379,6 +379,13 @@ export default function App() {
     [channelGroups]
   );
 
+  const isMobileBrowser = () => {
+    if (typeof window === 'undefined') return false;
+    const ua = navigator.userAgent || '';
+    if (/iphone|ipod|android.*mobile|windows phone|mobile/i.test(ua)) return true;
+    return Math.min(window.innerWidth, window.innerHeight) < 640;
+  };
+
   const handleWatchChannel = (channel: Channel, layout: MultiViewLayout = 1) => {
     const locked = isGroupCurrentlyLocked(
       formatCategoryLabel(channel.category),
@@ -399,6 +406,9 @@ export default function App() {
     setActiveMedia(null);
     setPlayerInitialLayout(layout);
     setActiveChannel(channel);
+    if (!isMobileBrowser() && typeof document !== 'undefined' && !document.fullscreenElement) {
+      document.documentElement.requestFullscreen?.().catch(() => {});
+    }
   };
 
   const handleWatchMedia = (item: MediaItem, episode?: Episode) => {
@@ -411,6 +421,9 @@ export default function App() {
     }
     setActiveChannel(null);
     setActiveMedia({ item, episode: episode || item.episodes[0] });
+    if (!isMobileBrowser() && typeof document !== 'undefined' && !document.fullscreenElement) {
+      document.documentElement.requestFullscreen?.().catch(() => {});
+    }
   };
 
   const primaryNav: { key: AppView; label: string; shortLabel: string; icon: typeof Tv }[] = [
@@ -693,6 +706,9 @@ export default function App() {
             onClose={() => {
               setActiveChannel(null);
               setActiveMedia(null);
+              if (typeof document !== 'undefined' && document.fullscreenElement) {
+                document.exitFullscreen?.().catch(() => {});
+              }
             }}
           />
         )}

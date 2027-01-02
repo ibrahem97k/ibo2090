@@ -1,5 +1,5 @@
 import { ArrowUpDown, LayoutGrid, Lock, Play, Plus, Search, Star, Tv } from 'lucide-react';
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { HERO_BANNER_IMAGE } from '../data/seedData';
 import type { Channel, ChannelGroup } from '../types';
 import { findGroupByName, isGroupCurrentlyLocked } from '../utils/groupLock';
@@ -53,6 +53,7 @@ export function LiveChannelsView({
   const [searchQuery, setSearchQuery] = useState('');
   const [showFavoritesOnly, setShowFavoritesOnly] = useState(false);
   const [visibleLimit, setVisibleLimit] = useState(INITIAL_VISIBLE_COUNT);
+  const loadMoreRef = useRef<HTMLDivElement | null>(null);
 
   // Switch straight into a group right after the user unlocks it via password modal
   useEffect(() => {
@@ -134,6 +135,23 @@ export function LiveChannelsView({
 
   const visibleChannels = filtered.slice(0, visibleLimit);
   const hasMore = filtered.length > visibleLimit;
+
+  // Automatically load the next batch as the viewer scrolls near the bottom — no "Show more" button
+  useEffect(() => {
+    if (!hasMore) return;
+    const node = loadMoreRef.current;
+    if (!node || typeof IntersectionObserver === 'undefined') return;
+    const observer = new IntersectionObserver(
+      (entries) => {
+        if (entries.some((entry) => entry.isIntersecting)) {
+          setVisibleLimit((n) => Math.min(filtered.length, n + 120));
+        }
+      },
+      { rootMargin: '600px 0px' }
+    );
+    observer.observe(node);
+    return () => observer.disconnect();
+  }, [hasMore, visibleLimit, filtered.length]);
 
   const unlockedChannels = useMemo(
     () =>
@@ -500,15 +518,7 @@ export function LiveChannelsView({
           </div>
 
           {hasMore && (
-            <div className="pt-2 flex justify-center">
-              <button
-                type="button"
-                onClick={() => setVisibleLimit((n) => n + 120)}
-                className="min-h-[44px] px-6 rounded-xl bg-[#111419] hover:bg-[#171B22] border border-white/12 text-neutral-100 text-sm font-semibold transition-colors whitespace-nowrap"
-              >
-                پیشاندانی زیاتر ({(filtered.length - visibleLimit).toLocaleString('en-US')} کەنالی ماوە)
-              </button>
-            </div>
+            <div ref={loadMoreRef} aria-hidden="true" className="h-8 w-full" />
           )}
         </section>
       )}
